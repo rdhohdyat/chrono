@@ -2,10 +2,12 @@ import {
   AlertTriangle,
   Bell,
   CalendarClock,
+  Camera,
   Check,
   CheckCircle2,
   ClipboardCheck,
   Copy,
+  CopyPlus,
   ExternalLink,
   Film,
   FolderOpen,
@@ -33,6 +35,7 @@ interface DetailDrawerProps {
   platforms: PlatformConfig[]
   onClose: () => void
   onEdit: (post: ContentPost) => void
+  onDuplicate: (post: ContentPost) => Promise<void>
   onUpdatePost: (post: ContentPost, silent?: boolean) => Promise<void>
   onDeletePost: (postId: string) => Promise<void>
   onPostSynced: (post: ContentPost) => void
@@ -53,6 +56,7 @@ export function DetailDrawer({
   platforms,
   onClose,
   onEdit,
+  onDuplicate,
   onUpdatePost,
   onDeletePost,
   onPostSynced,
@@ -62,6 +66,7 @@ export function DetailDrawer({
   const [captionDraft, setCaptionDraft] = useState<string>('')
   const [syncState, setSyncState] = useState<'idle' | 'saving' | 'saved'>('idle')
   const [copied, setCopied] = useState(false)
+  const [capturingFrame, setCapturingFrame] = useState(false)
   const [showCopyFromMenu, setShowCopyFromMenu] = useState(false)
   const [showAddPlatformMenu, setShowAddPlatformMenu] = useState(false)
   const [showThumbnailLightbox, setShowThumbnailLightbox] = useState(false)
@@ -81,12 +86,12 @@ export function DetailDrawer({
   const [videoError, setVideoError] = useState(false)
 
   const drawerRef = useRef<HTMLElement | null>(null)
+  const videoRef = useRef<HTMLVideoElement | null>(null)
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const latestPostIdRef = useRef<string | null>(null)
 
   useFocusTrap(drawerRef, Boolean(post), onClose, showThumbnailLightbox)
 
-  // Close lightbox with Escape when open
   useEffect(() => {
     if (!showThumbnailLightbox) return
     const onKeyDown = (e: KeyboardEvent): void => {
@@ -193,9 +198,9 @@ export function DetailDrawer({
   const aspectBadge = (() => {
     if (!videoMeta) return null
     const { width, height } = videoMeta
-    if (height > width) return `9:16 Vertikal (${width}x${height})`
-    if (width > height) return `16:9 Horizontal (${width}x${height})`
-    return `1:1 Persegi (${width}x${height})`
+    if (height > width) return `9:16 (${width}x${height})`
+    if (width > height) return `16:9 (${width}x${height})`
+    return `1:1 (${width}x${height})`
   })()
 
   const handleSwitchPlatformTab = async (nextId: string): Promise<void> => {
@@ -296,6 +301,54 @@ export function DetailDrawer({
         setCaptionDraft(synced.platforms[activePlatform.id]?.caption || '')
       }
       onToast('Caption dan status file dimuat ulang dari folder lokal', 'info')
+    }
+  }
+
+  const handleCaptureVideoFrame = async (): Promise<void> => {
+    const videoEl = videoRef.current
+    if (!videoEl || !window.api || videoEl.videoWidth === 0 || videoEl.videoHeight === 0) {
+      onToast('Putar atau muat video terlebih dahulu untuk mengambil frame', 'info')
+      return
+    }
+
+    setCapturingFrame(true)
+    try {
+      const maxDim = 1280
+      const scale = Math.min(1, maxDim / Math.max(videoEl.videoWidth, videoEl.videoHeight))
+      const canvas = document.createElement('canvas')
+      canvas.width = Math.round(videoEl.videoWidth * scale)
+      canvas.height = Math.round(videoEl.videoHeight * scale)
+      const ctx = canvas.getContext('2d')
+      if (!ctx) return
+
+      ctx.drawImage(videoEl, 0, 0, canvas.width, canvas.height)
+      const dataUrl = canvas.toDataURL('image/jpeg', 0.9)
+
+      const savedPath = await window.api.saveThumbnailFromDataUrl({
+        postId: post.id,
+        folderPath: post.folderPath,
+        dataUrl
+      })
+
+      if (!savedPath) {
+        onToast('Gagal menyimpan thumbnail dari frame video', 'info')
+        return
+      }
+
+      const updated: ContentPost = {
+        ...post,
+        thumbnailPath: savedPath,
+        updatedAt: new Date().toISOString()
+      }
+      await onUpdatePost(updated, true)
+      setMediaCacheKey(Date.now())
+      setFileStatus((prev) => ({ ...prev, thumbnailExists: true }))
+      onToast(`Frame video disimpan ke ${getFileName(savedPath)}`)
+    } catch (err) {
+      console.error('[DetailDrawer] Failed capturing frame:', err)
+      onToast('Gagal mengambil frame dari video', 'info')
+    } finally {
+      setCapturingFrame(false)
     }
   }
 
@@ -475,20 +528,19 @@ export function DetailDrawer({
 
   return (
     <>
-      {/* Solid Scrim (no stacked blur per R-10) */}
       <div
         aria-hidden="true"
         className="fixed inset-0 z-30 bg-[#1C1917]/30"
         onClick={onClose}
       />
 
-      {/* Floating Detail Drawer */}
+      {/* 2-Column Desktop Studio Drawer */}
       <aside
         ref={drawerRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="drawer-post-title"
-        className="fixed inset-y-0 right-0 z-40 flex w-full max-w-[600px] flex-col border-l border-control bg-ivory shadow-drawer"
+        className="fixed inset-y-0 right-0 z-40 flex w-full max-w-[600px] flex-col border-l border-control bg-ivory shadow-drawer lg:max-w-[920px]"
       >
         {/* Sticky Header */}
         <header className="flex items-start justify-between gap-3 border-b border-rule px-6 py-4">
@@ -576,498 +628,519 @@ export function DetailDrawer({
           )}
         </div>
 
-        {/* Scrollable Editorial Body (flattened, hairline-divided) */}
-        <div className="flex-1 divide-y divide-rule overflow-y-auto px-6">
-          {/* Missing File Alert */}
+        {/* Scrollable Body: 2 Columns on Desktop (Media Left, Captions Right) */}
+        <div className="flex-1 overflow-y-auto px-6 py-5">
           {hasMissingFiles && (
-            <div role="alert" className="py-4">
-              <div className="rounded-md border border-[#E2C86B] bg-[#FEF9C3] p-3.5">
-                <div className="flex items-start gap-2.5">
-                  <AlertTriangle
-                    aria-hidden="true"
-                    className="mt-0.5 h-4 w-4 shrink-0 text-[#854D0E]"
-                  />
-                  <div className="flex-1 text-xs text-[#854D0E]">
-                    <p className="font-bold">File lokal dipindah atau tidak ditemukan</p>
-                    <p className="mt-0.5">
-                      Hubungkan ulang file atau folder agar preview video dan sinkronisasi caption
-                      tetap bekerja.
-                    </p>
-                    <div className="mt-2.5 flex flex-wrap gap-2">
-                      {post.folderPath && !fileStatus.folderExists && (
-                        <button
-                          type="button"
-                          onClick={handleRelinkFolder}
-                          className="rounded-md bg-ink px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-ink-secondary"
-                        >
-                          Relink Folder Konten
-                        </button>
-                      )}
-                      {post.videoPath && !fileStatus.videoExists && (
-                        <button
-                          type="button"
-                          onClick={handleRelinkVideo}
-                          className="rounded-md bg-ink px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-ink-secondary"
-                        >
-                          Relink Video
-                        </button>
-                      )}
-                      {post.thumbnailPath && !fileStatus.thumbnailExists && (
-                        <button
-                          type="button"
-                          onClick={handleRelinkThumbnail}
-                          className="rounded-md border border-control bg-ivory px-3 py-1.5 text-xs font-semibold text-ink transition hover:bg-linen"
-                        >
-                          Relink Thumbnail
-                        </button>
-                      )}
-                    </div>
+            <div role="alert" className="mb-5 rounded-md border border-[#E2C86B] bg-[#FEF9C3] p-3.5">
+              <div className="flex items-start gap-2.5">
+                <AlertTriangle
+                  aria-hidden="true"
+                  className="mt-0.5 h-4 w-4 shrink-0 text-[#854D0E]"
+                />
+                <div className="flex-1 text-xs text-[#854D0E]">
+                  <p className="font-bold">File lokal dipindah atau tidak ditemukan</p>
+                  <p className="mt-0.5">
+                    Hubungkan ulang file atau folder agar preview video dan sinkronisasi caption
+                    tetap bekerja.
+                  </p>
+                  <div className="mt-2.5 flex flex-wrap gap-2">
+                    {post.folderPath && !fileStatus.folderExists && (
+                      <button
+                        type="button"
+                        onClick={handleRelinkFolder}
+                        className="rounded-md bg-ink px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-ink-secondary"
+                      >
+                        Relink Folder Konten
+                      </button>
+                    )}
+                    {post.videoPath && !fileStatus.videoExists && (
+                      <button
+                        type="button"
+                        onClick={handleRelinkVideo}
+                        className="rounded-md bg-ink px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-ink-secondary"
+                      >
+                        Relink Video
+                      </button>
+                    )}
+                    {post.thumbnailPath && !fileStatus.thumbnailExists && (
+                      <button
+                        type="button"
+                        onClick={handleRelinkThumbnail}
+                        className="rounded-md border border-control bg-ivory px-3 py-1.5 text-xs font-semibold text-ink transition hover:bg-linen"
+                      >
+                        Relink Thumbnail
+                      </button>
+                    )}
                   </div>
                 </div>
               </div>
             </div>
           )}
 
-          {/* Video Section */}
-          <section className="py-5" aria-labelledby="drawer-video-heading">
-            <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-2">
-                <h3 id="drawer-video-heading" className="text-xs font-bold tracking-wide text-ink">
-                  Preview Video
-                </h3>
-                {aspectBadge && (
-                  <span className="rounded border border-rule bg-paper px-1.5 py-0.5 font-mono text-[11px] font-medium text-ink-secondary">
-                    {aspectBadge}
-                    {videoMeta?.duration ? `, ${formatDuration(videoMeta.duration)}` : ''}
-                  </span>
-                )}
-              </div>
-
-              <div className="flex items-center gap-2">
-                {post.videoPath && fileStatus.videoExists && (
-                  <button
-                    type="button"
-                    onClick={handleOpenExternalPlayer}
-                    className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs font-medium text-ink-secondary transition hover:bg-linen hover:text-ink"
-                  >
-                    <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>Player Windows</span>
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={handleRelinkVideo}
-                  className="text-xs font-semibold text-vermilion-text underline underline-offset-2 hover:text-vermilion-hover"
-                >
-                  {post.videoPath ? 'Ganti Video' : 'Pilih Video'}
-                </button>
-              </div>
-            </div>
-
-            {videoUrl ? (
-              <div className="overflow-hidden rounded-lg border border-rule bg-[#141210]">
-                {videoError ? (
-                  <div className="flex h-[240px] flex-col items-center justify-center px-6 text-center text-white">
-                    <Film className="h-7 w-7 text-[#D6CFC2]" aria-hidden="true" />
-                    <p className="mt-2 text-xs font-semibold">
-                      Codec video ini tidak didukung langsung di player internal.
-                    </p>
-                    <p className="mt-1 font-mono text-[11px] text-[#D6CFC2]">
-                      {getFileName(post.videoPath)}
-                    </p>
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+            {/* LEFT COLUMN: Video + Thumbnail */}
+            <div className="space-y-5 lg:col-span-5 lg:border-r lg:border-rule lg:pr-6">
+              {/* Video Section */}
+              <section aria-labelledby="drawer-video-heading">
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                  <h3 id="drawer-video-heading" className="text-xs font-bold tracking-wide text-ink">
+                    Preview Video
+                  </h3>
+                  <div className="flex items-center gap-2">
+                    {post.videoPath && fileStatus.videoExists && (
+                      <button
+                        type="button"
+                        onClick={handleOpenExternalPlayer}
+                        aria-label="Buka di Video Player Windows"
+                        title="Buka di Video Player Windows"
+                        className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs font-medium text-ink-secondary transition hover:bg-linen hover:text-ink"
+                      >
+                        <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Player</span>
+                      </button>
+                    )}
                     <button
                       type="button"
-                      onClick={handleOpenExternalPlayer}
-                      className="mt-3 inline-flex items-center gap-1.5 rounded-md bg-vermilion px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-vermilion-hover"
+                      onClick={handleRelinkVideo}
+                      className="text-xs font-semibold text-vermilion-text underline underline-offset-2 hover:text-vermilion-hover"
                     >
-                      <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>Buka di Video Player Windows</span>
+                      {post.videoPath ? 'Ganti' : 'Pilih Video'}
                     </button>
+                  </div>
+                </div>
+
+                {videoUrl ? (
+                  <div className="overflow-hidden rounded-lg border border-rule bg-[#141210]">
+                    {videoError ? (
+                      <div className="flex h-[260px] flex-col items-center justify-center px-5 text-center text-white">
+                        <Film className="h-7 w-7 text-[#D6CFC2]" aria-hidden="true" />
+                        <p className="mt-2 text-xs font-semibold">
+                          Codec video ini tidak didukung di player internal.
+                        </p>
+                        <p className="mt-1 font-mono text-[11px] text-[#D6CFC2]">
+                          {getFileName(post.videoPath)}
+                        </p>
+                        <button
+                          type="button"
+                          onClick={handleOpenExternalPlayer}
+                          className="mt-3 inline-flex items-center gap-1.5 rounded-md bg-vermilion px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-vermilion-hover"
+                        >
+                          <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Buka di Player Windows</span>
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="flex h-[360px] w-full items-center justify-center bg-[#141210]">
+                        <video
+                          ref={videoRef}
+                          key={videoUrl}
+                          src={videoUrl}
+                          crossOrigin="anonymous"
+                          controls
+                          preload="metadata"
+                          poster={thumbUrl || undefined}
+                          onLoadedMetadata={(e) => {
+                            const v = e.currentTarget
+                            setVideoError(false)
+                            setVideoMeta({
+                              width: v.videoWidth,
+                              height: v.videoHeight,
+                              duration: v.duration
+                            })
+                          }}
+                          onError={() => setVideoError(true)}
+                          className="h-full w-full object-contain"
+                        />
+                      </div>
+                    )}
+                    <div className="flex items-center justify-between gap-2 border-t border-[#2E2A26] bg-[#1C1917] px-3 py-1.5 font-mono text-[11px] text-[#E7E2D8]">
+                      <span className="truncate">{getFileName(post.videoPath)}</span>
+                      {aspectBadge && (
+                        <span className="shrink-0 text-[#C7BFB2]">
+                          {aspectBadge}
+                          {videoMeta?.duration ? `, ${formatDuration(videoMeta.duration)}` : ''}
+                        </span>
+                      )}
+                    </div>
                   </div>
                 ) : (
-                  <div className="flex h-[340px] w-full items-center justify-center bg-[#141210]">
-                    <video
-                      key={videoUrl}
-                      src={videoUrl}
-                      controls
-                      preload="metadata"
-                      poster={thumbUrl || undefined}
-                      onLoadedMetadata={(e) => {
-                        const v = e.currentTarget
-                        setVideoError(false)
-                        setVideoMeta({
-                          width: v.videoWidth,
-                          height: v.videoHeight,
-                          duration: v.duration
-                        })
-                      }}
-                      onError={() => setVideoError(true)}
-                      className="h-full w-full object-contain"
-                    />
-                  </div>
+                  <button
+                    type="button"
+                    onClick={handleRelinkVideo}
+                    className="flex w-full flex-col items-center justify-center rounded-md border border-dashed border-control bg-paper/60 px-4 py-8 text-center transition hover:border-ink hover:bg-linen"
+                  >
+                    <Film className="h-6 w-6 text-ink-secondary" aria-hidden="true" />
+                    <span className="mt-2 text-xs font-semibold text-ink">
+                      Belum ada file video terhubung
+                    </span>
+                    <span className="mt-0.5 text-xs text-ink-secondary">
+                      Klik untuk memilih video lokal (.mp4, .mov, .webm)
+                    </span>
+                  </button>
                 )}
-                <div className="border-t border-[#2E2A26] bg-[#1C1917] px-3 py-1.5 font-mono text-[11px] text-[#E7E2D8]">
-                  <span className="block truncate">{getFileName(post.videoPath)}</span>
-                </div>
-              </div>
-            ) : (
-              <button
-                type="button"
-                onClick={handleRelinkVideo}
-                className="flex w-full flex-col items-center justify-center rounded-md border border-dashed border-control bg-paper/60 px-4 py-7 text-center transition hover:border-ink hover:bg-linen"
-              >
-                <Film className="h-6 w-6 text-ink-secondary" aria-hidden="true" />
-                <span className="mt-2 text-xs font-semibold text-ink">
-                  Belum ada file video terhubung
-                </span>
-                <span className="mt-0.5 text-xs text-ink-secondary">
-                  Klik untuk memilih file lokal (.mp4, .mov, .webm, .mkv)
-                </span>
-              </button>
-            )}
-          </section>
 
-          {/* Thumbnail Section */}
-          <section className="py-5" aria-labelledby="drawer-thumb-heading">
-            <div className="mb-2.5 flex items-center justify-between">
-              <h3 id="drawer-thumb-heading" className="text-xs font-bold tracking-wide text-ink">
-                Thumbnail
-              </h3>
-              <button
-                type="button"
-                onClick={handleRelinkThumbnail}
-                className="text-xs font-semibold text-vermilion-text underline underline-offset-2 hover:text-vermilion-hover"
-              >
-                {post.thumbnailPath ? 'Ganti Thumbnail' : 'Pilih Thumbnail'}
-              </button>
-            </div>
-
-            {thumbUrl ? (
-              <div className="flex items-center gap-3.5">
-                <button
-                  type="button"
-                  onClick={() => setShowThumbnailLightbox(true)}
-                  aria-label="Lihat thumbnail dalam ukuran penuh"
-                  className="group relative h-20 w-20 shrink-0 overflow-hidden rounded-md border border-control bg-linen"
-                >
-                  <img
-                    src={thumbUrl}
-                    alt={`Thumbnail ${post.title}`}
-                    width={80}
-                    height={80}
-                    className="h-full w-full object-cover"
-                  />
-                  <span className="absolute inset-0 flex items-center justify-center bg-[#1C1917]/0 transition group-hover:bg-[#1C1917]/40">
-                    <Maximize2
-                      aria-hidden="true"
-                      className="h-4 w-4 text-white opacity-0 transition group-hover:opacity-100"
-                    />
-                  </span>
-                </button>
-                <div className="min-w-0 flex-1">
-                  <p className="truncate font-mono text-xs font-semibold text-ink">
-                    {getFileName(post.thumbnailPath)}
-                  </p>
-                  <p className="mt-0.5 truncate text-xs text-ink-secondary">{post.thumbnailPath}</p>
+                {videoUrl && !videoError && (
                   <button
                     type="button"
-                    onClick={() => setShowThumbnailLightbox(true)}
-                    className="mt-1.5 inline-flex items-center gap-1 text-xs font-semibold text-ink underline underline-offset-2 hover:text-vermilion-text"
+                    disabled={capturingFrame}
+                    onClick={handleCaptureVideoFrame}
+                    className="mt-2.5 flex w-full items-center justify-center gap-1.5 rounded-md border border-control bg-ivory px-3 py-1.5 text-xs font-semibold text-ink transition hover:bg-linen disabled:opacity-50"
                   >
-                    <Maximize2 className="h-3 w-3" aria-hidden="true" />
-                    <span>Lihat ukuran penuh</span>
+                    <Camera className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>
+                      {capturingFrame ? 'Menyimpan frame...' : 'Jadikan Frame Ini Thumbnail'}
+                    </span>
+                  </button>
+                )}
+              </section>
+
+              {/* Thumbnail Section */}
+              <section className="border-t border-rule pt-4" aria-labelledby="drawer-thumb-heading">
+                <div className="mb-2 flex items-center justify-between">
+                  <h3 id="drawer-thumb-heading" className="text-xs font-bold tracking-wide text-ink">
+                    Thumbnail
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={handleRelinkThumbnail}
+                    className="text-xs font-semibold text-vermilion-text underline underline-offset-2 hover:text-vermilion-hover"
+                  >
+                    {post.thumbnailPath ? 'Ganti' : 'Pilih'}
                   </button>
                 </div>
-              </div>
-            ) : (
-              <button
-                type="button"
-                onClick={handleRelinkThumbnail}
-                className="flex w-full items-center justify-center gap-2 rounded-md border border-dashed border-control bg-paper/60 px-4 py-4 text-xs font-semibold text-ink-secondary transition hover:border-ink hover:bg-linen hover:text-ink"
-              >
-                <ImageIcon className="h-4 w-4" aria-hidden="true" />
-                <span>Pilih file thumbnail (.jpg, .png, .webp)</span>
-              </button>
-            )}
-          </section>
 
-          {/* Per-Platform Caption & Checklist Section */}
-          <section className="py-5" aria-labelledby="drawer-caption-heading">
-            <div className="mb-3 flex items-center justify-between">
-              <h3 id="drawer-caption-heading" className="text-xs font-bold tracking-wide text-ink">
-                Caption &amp; Checklist Platform
-              </h3>
-              <span className="font-mono text-xs font-semibold tabular-nums text-ink-secondary">
-                {postedCount}/{enabledPlatforms.length} Posted
-              </span>
-            </div>
-
-            {/* ARIA Platform Tabs */}
-            <div className="flex flex-wrap items-center gap-1 border-b border-rule pb-2">
-              <div
-                role="tablist"
-                aria-label="Pilih platform caption"
-                className="flex flex-wrap items-center gap-1"
-              >
-                {enabledPlatforms.map((platform, idx) => {
-                  const entry = post.platforms[platform.id]
-                  const isActive = activePlatform?.id === platform.id
-                  const isPosted = Boolean(entry?.posted)
-                  return (
+                {thumbUrl ? (
+                  <div className="flex items-center gap-3">
                     <button
-                      key={platform.id}
-                      id={`caption-tab-${platform.id}`}
-                      role="tab"
-                      aria-selected={isActive}
-                      aria-controls={`caption-panel-${platform.id}`}
-                      tabIndex={isActive ? 0 : -1}
                       type="button"
-                      onClick={() => handleSwitchPlatformTab(platform.id)}
-                      onKeyDown={(e) => handlePlatformTabKeyDown(e, idx)}
-                      className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-semibold transition ${
-                        isActive
-                          ? 'border-ink bg-ink text-white'
-                          : 'border-control bg-ivory text-ink hover:bg-linen'
-                      }`}
+                      onClick={() => setShowThumbnailLightbox(true)}
+                      aria-label="Lihat thumbnail dalam ukuran penuh"
+                      className="group relative h-16 w-16 shrink-0 overflow-hidden rounded-md border border-control bg-linen"
                     >
-                      <span
-                        aria-hidden="true"
-                        className="h-2 w-2 rounded-full"
-                        style={{ backgroundColor: isActive ? '#FFFFFF' : platform.color }}
+                      <img
+                        src={thumbUrl}
+                        alt={`Thumbnail ${post.title}`}
+                        width={64}
+                        height={64}
+                        className="h-full w-full object-cover"
                       />
-                      <span>{platform.name}</span>
-                      {isPosted && (
-                        <CheckCircle2
-                          className={`h-3.5 w-3.5 ${isActive ? 'text-[#86EFAC]' : 'text-[#166534]'}`}
-                          aria-label="Sudah dipost"
+                      <span className="absolute inset-0 flex items-center justify-center bg-[#1C1917]/0 transition group-hover:bg-[#1C1917]/40">
+                        <Maximize2
+                          aria-hidden="true"
+                          className="h-4 w-4 text-white opacity-0 transition group-hover:opacity-100"
                         />
-                      )}
+                      </span>
                     </button>
-                  )
-                })}
-              </div>
-
-              {disabledPlatforms.length > 0 && (
-                <div className="relative">
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate font-mono text-xs font-semibold text-ink">
+                        {getFileName(post.thumbnailPath)}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setShowThumbnailLightbox(true)}
+                        className="mt-1 inline-flex items-center gap-1 text-xs font-semibold text-ink underline underline-offset-2 hover:text-vermilion-text"
+                      >
+                        <Maximize2 className="h-3 w-3" aria-hidden="true" />
+                        <span>Lihat penuh</span>
+                      </button>
+                    </div>
+                  </div>
+                ) : (
                   <button
                     type="button"
-                    aria-expanded={showAddPlatformMenu}
-                    onClick={() => setShowAddPlatformMenu((v) => !v)}
-                    className="inline-flex items-center gap-1 rounded-md border border-dashed border-control px-2.5 py-1.5 text-xs font-semibold text-ink-secondary transition hover:border-ink hover:bg-linen hover:text-ink"
+                    onClick={handleRelinkThumbnail}
+                    className="flex w-full items-center justify-center gap-2 rounded-md border border-dashed border-control bg-paper/60 px-3 py-3 text-xs font-semibold text-ink-secondary transition hover:border-ink hover:bg-linen hover:text-ink"
                   >
-                    <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>Platform</span>
+                    <ImageIcon className="h-4 w-4" aria-hidden="true" />
+                    <span>Pilih file thumbnail</span>
                   </button>
-                  {showAddPlatformMenu && (
-                    <div
-                      role="menu"
-                      className="absolute left-0 top-full z-20 mt-1 w-44 rounded-md border border-control bg-ivory p-1 shadow-floating"
-                    >
-                      {disabledPlatforms.map((p) => (
+                )}
+              </section>
+            </div>
+
+            {/* RIGHT COLUMN: Per-Platform Captions + Checklist + Notes */}
+            <div className="space-y-5 lg:col-span-7">
+              <section aria-labelledby="drawer-caption-heading">
+                <div className="mb-3 flex items-center justify-between">
+                  <h3
+                    id="drawer-caption-heading"
+                    className="text-xs font-bold tracking-wide text-ink"
+                  >
+                    Caption &amp; Checklist Platform
+                  </h3>
+                  <span className="font-mono text-xs font-semibold tabular-nums text-ink-secondary">
+                    {postedCount}/{enabledPlatforms.length} Posted
+                  </span>
+                </div>
+
+                {/* ARIA Platform Tabs */}
+                <div className="flex flex-wrap items-center gap-1 border-b border-rule pb-2.5">
+                  <div
+                    role="tablist"
+                    aria-label="Pilih platform caption"
+                    className="flex flex-wrap items-center gap-1"
+                  >
+                    {enabledPlatforms.map((platform, idx) => {
+                      const entry = post.platforms[platform.id]
+                      const isActive = activePlatform?.id === platform.id
+                      const isPosted = Boolean(entry?.posted)
+                      return (
                         <button
-                          key={p.id}
-                          role="menuitem"
+                          key={platform.id}
+                          id={`caption-tab-${platform.id}`}
+                          role="tab"
+                          aria-selected={isActive}
+                          aria-controls={`caption-panel-${platform.id}`}
+                          tabIndex={isActive ? 0 : -1}
                           type="button"
-                          onClick={() => handleAddPlatformToPost(p.id)}
-                          className="flex w-full items-center gap-2 rounded px-2.5 py-1.5 text-left text-xs font-medium text-ink hover:bg-linen"
+                          onClick={() => handleSwitchPlatformTab(platform.id)}
+                          onKeyDown={(e) => handlePlatformTabKeyDown(e, idx)}
+                          className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-semibold transition ${
+                            isActive
+                              ? 'border-ink bg-ink text-white'
+                              : 'border-control bg-ivory text-ink hover:bg-linen'
+                          }`}
                         >
                           <span
                             aria-hidden="true"
                             className="h-2 w-2 rounded-full"
-                            style={{ backgroundColor: p.color }}
+                            style={{ backgroundColor: isActive ? '#FFFFFF' : platform.color }}
                           />
-                          <span>{p.name}</span>
+                          <span>{platform.name}</span>
+                          {isPosted && (
+                            <CheckCircle2
+                              className={`h-3.5 w-3.5 ${isActive ? 'text-[#86EFAC]' : 'text-[#166534]'}`}
+                              aria-label="Sudah dipost"
+                            />
+                          )}
                         </button>
-                      ))}
+                      )
+                    })}
+                  </div>
+
+                  {disabledPlatforms.length > 0 && (
+                    <div className="relative">
+                      <button
+                        type="button"
+                        aria-expanded={showAddPlatformMenu}
+                        onClick={() => setShowAddPlatformMenu((v) => !v)}
+                        className="inline-flex items-center gap-1 rounded-md border border-dashed border-control px-2.5 py-1.5 text-xs font-semibold text-ink-secondary transition hover:border-ink hover:bg-linen hover:text-ink"
+                      >
+                        <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Platform</span>
+                      </button>
+                      {showAddPlatformMenu && (
+                        <div
+                          role="menu"
+                          className="absolute left-0 top-full z-20 mt-1 w-44 rounded-md border border-control bg-ivory p-1 shadow-floating"
+                        >
+                          {disabledPlatforms.map((p) => (
+                            <button
+                              key={p.id}
+                              role="menuitem"
+                              type="button"
+                              onClick={() => handleAddPlatformToPost(p.id)}
+                              className="flex w-full items-center gap-2 rounded px-2.5 py-1.5 text-left text-xs font-medium text-ink hover:bg-linen"
+                            >
+                              <span
+                                aria-hidden="true"
+                                className="h-2 w-2 rounded-full"
+                                style={{ backgroundColor: p.color }}
+                              />
+                              <span>{p.name}</span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
-              )}
-            </div>
 
-            {activePlatform && enabledPlatforms.length > 0 ? (
-              <div
-                id={`caption-panel-${activePlatform.id}`}
-                role="tabpanel"
-                aria-labelledby={`caption-tab-${activePlatform.id}`}
-                className="mt-3.5 space-y-3"
-              >
-                {/* Posted Checklist Toggle + File Indicator */}
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <button
-                    type="button"
-                    role="checkbox"
-                    aria-checked={Boolean(activeEntry?.posted)}
-                    onClick={() => handleTogglePlatformPosted(activePlatform.id)}
-                    className={`inline-flex items-center gap-2 rounded-md border px-3 py-1.5 text-xs font-semibold transition ${
-                      activeEntry?.posted
-                        ? 'border-[#9AD0AC] bg-[#EAF7EE] text-[#166534]'
-                        : 'border-control bg-ivory text-ink hover:bg-linen'
-                    }`}
+                {activePlatform && enabledPlatforms.length > 0 ? (
+                  <div
+                    id={`caption-panel-${activePlatform.id}`}
+                    role="tabpanel"
+                    aria-labelledby={`caption-tab-${activePlatform.id}`}
+                    className="mt-3.5 space-y-3"
                   >
-                    <span
-                      aria-hidden="true"
-                      className={`flex h-4 w-4 items-center justify-center rounded-[3px] border ${
-                        activeEntry?.posted
-                          ? 'border-[#166534] bg-[#166534] text-white'
-                          : 'border-control bg-ivory'
-                      }`}
-                    >
-                      {activeEntry?.posted && <Check className="h-3 w-3" />}
-                    </span>
-                    <span>
-                      {activeEntry?.posted
-                        ? `Sudah dipost di ${activePlatform.name}`
-                        : `Tandai dipost di ${activePlatform.name}`}
-                    </span>
-                  </button>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        role="checkbox"
+                        aria-checked={Boolean(activeEntry?.posted)}
+                        onClick={() => handleTogglePlatformPosted(activePlatform.id)}
+                        className={`inline-flex items-center gap-2 rounded-md border px-3 py-1.5 text-xs font-semibold transition ${
+                          activeEntry?.posted
+                            ? 'border-[#9AD0AC] bg-[#EAF7EE] text-[#166534]'
+                            : 'border-control bg-ivory text-ink hover:bg-linen'
+                        }`}
+                      >
+                        <span
+                          aria-hidden="true"
+                          className={`flex h-4 w-4 items-center justify-center rounded-[3px] border ${
+                            activeEntry?.posted
+                              ? 'border-[#166534] bg-[#166534] text-white'
+                              : 'border-control bg-ivory'
+                          }`}
+                        >
+                          {activeEntry?.posted && <Check className="h-3 w-3" />}
+                        </span>
+                        <span>
+                          {activeEntry?.posted
+                            ? `Sudah dipost di ${activePlatform.name}`
+                            : `Tandai dipost di ${activePlatform.name}`}
+                        </span>
+                      </button>
 
-                  <div className="flex items-center gap-2 text-xs text-ink-secondary">
-                    <span className="rounded border border-rule bg-paper px-2 py-0.5 font-mono text-[11px] text-ink">
-                      {activeEntry?.captionFilePath
-                        ? getFileName(activeEntry.captionFilePath)
-                        : post.folderPath
-                          ? activePlatform.captionFileName
-                          : 'Simpan lokal app'}
-                    </span>
-                    {syncState === 'saving' && (
-                      <span className="font-semibold text-vermilion-text">Menyimpan...</span>
-                    )}
-                    {syncState === 'saved' && (
-                      <span className="font-semibold text-[#166534]">Tersinkron</span>
-                    )}
-                  </div>
-                </div>
+                      <div className="flex items-center gap-2 text-xs text-ink-secondary">
+                        <span className="rounded border border-rule bg-paper px-2 py-0.5 font-mono text-[11px] text-ink">
+                          {activeEntry?.captionFilePath
+                            ? getFileName(activeEntry.captionFilePath)
+                            : post.folderPath
+                              ? activePlatform.captionFileName
+                              : 'Simpan lokal app'}
+                        </span>
+                        {syncState === 'saving' && (
+                          <span className="font-semibold text-vermilion-text">Menyimpan...</span>
+                        )}
+                        {syncState === 'saved' && (
+                          <span className="font-semibold text-[#166534]">Tersinkron</span>
+                        )}
+                      </div>
+                    </div>
 
-                {/* Action Bar: Deliberate Vermilion Accent for Copy Caption */}
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={handleCopyCaption}
-                      className={`inline-flex items-center gap-1.5 rounded-md px-3.5 py-1.5 text-xs font-semibold text-white transition ${
-                        copied
-                          ? 'bg-[#166534]'
-                          : 'bg-vermilion hover:bg-vermilion-hover active:bg-[#7E2412]'
-                      }`}
-                    >
-                      {copied ? (
-                        <>
-                          <ClipboardCheck className="h-3.5 w-3.5" aria-hidden="true" />
-                          <span>Tersalin</span>
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                          <span>Copy Caption</span>
-                        </>
-                      )}
-                    </button>
-
-                    {otherPlatformsWithCaption.length > 0 && (
-                      <div className="relative">
+                    {/* Action Bar */}
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
                         <button
                           type="button"
-                          aria-expanded={showCopyFromMenu}
-                          onClick={() => setShowCopyFromMenu((v) => !v)}
-                          className="rounded-md border border-control bg-ivory px-2.5 py-1.5 text-xs font-semibold text-ink transition hover:bg-linen"
+                          onClick={handleCopyCaption}
+                          className={`inline-flex items-center gap-1.5 rounded-md px-3.5 py-1.5 text-xs font-semibold text-white transition ${
+                            copied
+                              ? 'bg-[#166534]'
+                              : 'bg-vermilion hover:bg-vermilion-hover active:bg-[#7E2412]'
+                          }`}
                         >
-                          Salin dari...
+                          {copied ? (
+                            <>
+                              <ClipboardCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span>Tersalin</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span>Copy Caption</span>
+                            </>
+                          )}
                         </button>
-                        {showCopyFromMenu && (
-                          <div
-                            role="menu"
-                            className="absolute left-0 top-full z-20 mt-1 w-44 rounded-md border border-control bg-ivory p-1 shadow-floating"
-                          >
-                            {otherPlatformsWithCaption.map((p) => (
-                              <button
-                                key={p.id}
-                                role="menuitem"
-                                type="button"
-                                onClick={() => handleCopyFromOtherPlatform(p.id)}
-                                className="flex w-full items-center gap-2 rounded px-2.5 py-1.5 text-left text-xs font-medium text-ink hover:bg-linen"
+
+                        {otherPlatformsWithCaption.length > 0 && (
+                          <div className="relative">
+                            <button
+                              type="button"
+                              aria-expanded={showCopyFromMenu}
+                              onClick={() => setShowCopyFromMenu((v) => !v)}
+                              className="rounded-md border border-control bg-ivory px-2.5 py-1.5 text-xs font-semibold text-ink transition hover:bg-linen"
+                            >
+                              Salin dari...
+                            </button>
+                            {showCopyFromMenu && (
+                              <div
+                                role="menu"
+                                className="absolute left-0 top-full z-20 mt-1 w-44 rounded-md border border-control bg-ivory p-1 shadow-floating"
                               >
-                                <span
-                                  aria-hidden="true"
-                                  className="h-2 w-2 rounded-full"
-                                  style={{ backgroundColor: p.color }}
-                                />
-                                <span>Dari {p.name}</span>
-                              </button>
-                            ))}
+                                {otherPlatformsWithCaption.map((p) => (
+                                  <button
+                                    key={p.id}
+                                    role="menuitem"
+                                    type="button"
+                                    onClick={() => handleCopyFromOtherPlatform(p.id)}
+                                    className="flex w-full items-center gap-2 rounded px-2.5 py-1.5 text-left text-xs font-medium text-ink hover:bg-linen"
+                                  >
+                                    <span
+                                      aria-hidden="true"
+                                      className="h-2 w-2 rounded-full"
+                                      style={{ backgroundColor: p.color }}
+                                    />
+                                    <span>Dari {p.name}</span>
+                                  </button>
+                                ))}
+                              </div>
+                            )}
                           </div>
                         )}
                       </div>
-                    )}
+
+                      {(post.folderPath || activeEntry?.captionFilePath) && (
+                        <button
+                          type="button"
+                          onClick={handleManualSyncFromDisk}
+                          className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs font-medium text-ink-secondary transition hover:bg-linen hover:text-ink"
+                        >
+                          <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Muat ulang .txt</span>
+                        </button>
+                      )}
+                    </div>
+
+                    {/* Caption Textarea */}
+                    <div>
+                      <label htmlFor="drawer-caption-editor" className="sr-only">
+                        Editor caption untuk {activePlatform.name}
+                      </label>
+                      <textarea
+                        id="drawer-caption-editor"
+                        rows={11}
+                        value={captionDraft}
+                        onChange={(e) => handleCaptionChange(e.target.value)}
+                        onBlur={handleCaptionBlur}
+                        placeholder={`Tulis caption khusus ${activePlatform.name} di sini.${
+                          post.folderPath
+                            ? `\nPerubahan otomatis tersimpan ke ${activePlatform.captionFileName}.`
+                            : ''
+                        }`}
+                        className="w-full rounded-md border border-control bg-ivory p-3 text-sm leading-relaxed text-ink placeholder:text-ink-muted focus:border-ink"
+                      />
+                    </div>
+
+                    <div className="flex items-center justify-between font-mono text-[11px] tabular-nums text-ink-secondary">
+                      <span>
+                        {captionDraft.length} karakter, {countHashtags(captionDraft)} hashtag
+                      </span>
+                      <span>
+                        {post.folderPath || activeEntry?.captionFilePath
+                          ? 'Sinkron 2 arah ke file .txt'
+                          : 'Tersimpan otomatis'}
+                      </span>
+                    </div>
                   </div>
+                ) : (
+                  <p className="mt-4 text-xs text-ink-secondary">
+                    Belum ada platform aktif. Pilih tombol <strong>+ Platform</strong> di atas untuk
+                    menambahkan target platform.
+                  </p>
+                )}
+              </section>
 
-                  {(post.folderPath || activeEntry?.captionFilePath) && (
-                    <button
-                      type="button"
-                      onClick={handleManualSyncFromDisk}
-                      className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs font-medium text-ink-secondary transition hover:bg-linen hover:text-ink"
-                    >
-                      <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>Muat ulang .txt</span>
-                    </button>
-                  )}
-                </div>
-
-                {/* Caption Textarea with explicit label */}
-                <div>
-                  <label htmlFor="drawer-caption-editor" className="sr-only">
-                    Editor caption untuk {activePlatform.name}
-                  </label>
-                  <textarea
-                    id="drawer-caption-editor"
-                    rows={7}
-                    value={captionDraft}
-                    onChange={(e) => handleCaptionChange(e.target.value)}
-                    onBlur={handleCaptionBlur}
-                    placeholder={`Tulis caption khusus ${activePlatform.name} di sini.${
-                      post.folderPath
-                        ? `\nPerubahan otomatis tersimpan ke ${activePlatform.captionFileName}.`
-                        : ''
-                    }`}
-                    className="w-full rounded-md border border-control bg-ivory p-3 text-sm leading-relaxed text-ink placeholder:text-ink-muted focus:border-ink"
-                  />
-                </div>
-
-                {/* Live Counter */}
-                <div className="flex items-center justify-between font-mono text-[11px] tabular-nums text-ink-secondary">
-                  <span>
-                    {captionDraft.length} karakter, {countHashtags(captionDraft)} hashtag
-                  </span>
-                  <span>
-                    {post.folderPath || activeEntry?.captionFilePath
-                      ? 'Sinkron 2 arah ke file .txt'
-                      : 'Tersimpan otomatis'}
-                  </span>
-                </div>
-              </div>
-            ) : (
-              <p className="mt-4 text-xs text-ink-secondary">
-                Belum ada platform aktif. Pilih tombol <strong>+ Platform</strong> di atas untuk
-                menambahkan target platform.
-              </p>
-            )}
-          </section>
-
-          {/* Notes */}
-          {post.notes && (
-            <section className="py-5" aria-labelledby="drawer-notes-heading">
-              <h3 id="drawer-notes-heading" className="text-xs font-bold tracking-wide text-ink">
-                Catatan
-              </h3>
-              <p className="mt-1.5 whitespace-pre-wrap text-sm leading-relaxed text-ink-secondary">
-                {post.notes}
-              </p>
-            </section>
-          )}
+              {post.notes && (
+                <section
+                  className="border-t border-rule pt-4"
+                  aria-labelledby="drawer-notes-heading"
+                >
+                  <h3 id="drawer-notes-heading" className="text-xs font-bold tracking-wide text-ink">
+                    Catatan
+                  </h3>
+                  <p className="mt-1.5 whitespace-pre-wrap text-sm leading-relaxed text-ink-secondary">
+                    {post.notes}
+                  </p>
+                </section>
+              )}
+            </div>
+          </div>
         </div>
 
         {/* Footer */}
-        <footer className="flex items-center justify-between border-t border-rule bg-paper px-6 py-3">
+        <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-rule bg-paper px-6 py-3">
           {confirmDelete ? (
             <div className="flex items-center gap-2">
               <span className="text-xs font-semibold text-[#991B1B]">Hapus jadwal ini?</span>
@@ -1100,17 +1173,26 @@ export function DetailDrawer({
             </button>
           )}
 
-          <button
-            type="button"
-            onClick={() => onEdit(post)}
-            className="rounded-md border border-control bg-ivory px-3.5 py-1.5 text-xs font-semibold text-ink transition hover:bg-linen"
-          >
-            Edit Detail &amp; Waktu
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => onDuplicate(post)}
+              className="inline-flex items-center gap-1.5 rounded-md border border-control bg-ivory px-3 py-1.5 text-xs font-semibold text-ink transition hover:bg-linen"
+            >
+              <CopyPlus className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Duplikat ke Besok</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onEdit(post)}
+              className="rounded-md border border-control bg-ivory px-3.5 py-1.5 text-xs font-semibold text-ink transition hover:bg-linen"
+            >
+              Edit Detail &amp; Waktu
+            </button>
+          </div>
         </footer>
       </aside>
 
-      {/* Fullscreen Thumbnail Lightbox */}
       {showThumbnailLightbox && thumbUrl && (
         <div
           role="dialog"

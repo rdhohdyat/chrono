@@ -1,12 +1,19 @@
-import { AlertTriangle, BellRing, ChevronRight, RefreshCw, X } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { ContentCalendar } from './components/Calendar/ContentCalendar'
+import { AlertTriangle, BellRing, ChevronRight, Filter, RefreshCw, X } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { ContentCalendar, ContentCalendarHandle } from './components/Calendar/ContentCalendar'
 import { DetailDrawer } from './components/DetailDrawer/DetailDrawer'
 import { PostFormModal } from './components/Modals/PostFormModal'
 import { SettingsModal } from './components/Modals/SettingsModal'
 import { Sidebar } from './components/Sidebar/Sidebar'
 import { ToastContainer, ToastMessage } from './components/ui/Toast'
-import { AppSettings, ContentPost, DEFAULT_SETTINGS, PostStatus, ScannedFolderData } from './types'
+import {
+  AppSettings,
+  ContentPost,
+  DEFAULT_SETTINGS,
+  PlatformPostEntry,
+  PostStatus,
+  ScannedFolderData
+} from './types'
 import { createPostFromScannedFolder, formatDateTimeID, formatTimeID } from './utils/media'
 
 export default function App() {
@@ -17,12 +24,10 @@ export default function App() {
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
 
-  // Responsive collapsible sidebar
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth < 960 : false
   )
 
-  // Live clock tick (every 30s) for upcoming reminder cue strip
   const [nowMs, setNowMs] = useState<number>(() => Date.now())
   const [dismissedBannerId, setDismissedBannerId] = useState<string | null>(null)
 
@@ -40,6 +45,10 @@ export default function App() {
   const [initialFolderData, setInitialFolderData] = useState<ScannedFolderData | null>(null)
   const [defaultModalDate, setDefaultModalDate] = useState<Date | null>(null)
   const [isSettingsOpen, setIsSettingsOpen] = useState(false)
+
+  // Refs for keyboard shortcuts
+  const calendarRef = useRef<ContentCalendarHandle | null>(null)
+  const searchInputRef = useRef<HTMLInputElement | null>(null)
 
   // Toasts
   const [toasts, setToasts] = useState<ToastMessage[]>([])
@@ -95,7 +104,6 @@ export default function App() {
     loadInitialData()
   }, [loadInitialData])
 
-  // Subscribe to Windows Notification / System Tray click -> open post Detail Drawer
   useEffect(() => {
     if (!window.api?.onOpenPostFromReminder) return
     const unsubscribe = window.api.onOpenPostFromReminder(async (postId: string) => {
@@ -125,6 +133,50 @@ export default function App() {
     window.addEventListener('focus', onFocus)
     return () => window.removeEventListener('focus', onFocus)
   }, [settings.rootFolderPath, refreshInbox])
+
+  const handleOpenCreateModal = useCallback((date?: Date, folderData?: ScannedFolderData) => {
+    setEditingPost(null)
+    setInitialFolderData(folderData || null)
+    setDefaultModalDate(date || null)
+    setIsPostModalOpen(true)
+  }, [])
+
+  // Global desktop keyboard shortcuts (N, /, T, [, ]) when no modal/drawer/input is active
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent): void => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return
+      if (isPostModalOpen || isSettingsOpen || selectedPostId) return
+
+      const target = e.target as HTMLElement | null
+      const tag = target?.tagName?.toLowerCase()
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable) {
+        return
+      }
+
+      if (e.key === 'n' || e.key === 'N') {
+        e.preventDefault()
+        handleOpenCreateModal()
+      } else if (e.key === '/') {
+        e.preventDefault()
+        if (sidebarCollapsed) {
+          setSidebarCollapsed(false)
+        }
+        window.setTimeout(() => searchInputRef.current?.focus(), 0)
+      } else if (e.key === 't' || e.key === 'T') {
+        e.preventDefault()
+        calendarRef.current?.goToday()
+      } else if (e.key === '[') {
+        e.preventDefault()
+        calendarRef.current?.goPrev()
+      } else if (e.key === ']') {
+        e.preventDefault()
+        calendarRef.current?.goNext()
+      }
+    }
+
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [isPostModalOpen, isSettingsOpen, selectedPostId, sidebarCollapsed, handleOpenCreateModal])
 
   const selectedPost = useMemo(
     () => posts.find((p) => p.id === selectedPostId) || null,
@@ -162,11 +214,26 @@ export default function App() {
     })
   }, [posts, statusFilter, platformFilter, searchQuery])
 
-  const handleOpenCreateModal = (date?: Date, folderData?: ScannedFolderData): void => {
-    setEditingPost(null)
-    setInitialFolderData(folderData || null)
-    setDefaultModalDate(date || null)
-    setIsPostModalOpen(true)
+  const activeFilterParts = useMemo(() => {
+    const parts: string[] = []
+    if (statusFilter !== 'all') {
+      const label = statusFilter === 'draft' ? 'Draft' : statusFilter === 'ready' ? 'Ready' : 'Posted'
+      parts.push(`Status: ${label}`)
+    }
+    if (platformFilter !== 'all') {
+      const pName = settings.platforms.find((p) => p.id === platformFilter)?.name || platformFilter
+      parts.push(`Platform: ${pName}`)
+    }
+    if (searchQuery.trim()) {
+      parts.push(`Cari: "${searchQuery.trim()}"`)
+    }
+    return parts
+  }, [statusFilter, platformFilter, searchQuery, settings.platforms])
+
+  const resetAllFilters = (): void => {
+    setStatusFilter('all')
+    setPlatformFilter('all')
+    setSearchQuery('')
   }
 
   const handleImportSingleFolder = async (): Promise<void> => {
@@ -214,6 +281,63 @@ export default function App() {
     if (settings.rootFolderPath) {
       refreshInbox()
     }
+  }
+
+  const handleDuplicatePost = async (source: ContentPost): Promise<void> => {
+    const now = new Date().toISOString()
+    const nextDate = new Date(source.scheduledAt)
+    nextDate.setDate(nextDate.getDate() + 1)
+
+    const clonedPlatforms: Record<string, PlatformPostEntry> = {}
+    for (const [id, entry] of Object.entries(source.platforms)) {
+      clonedPlatforms[id] = {
+        enabled: entry.enabled,
+        posted: false,
+        caption: entry.caption
+      }
+    }
+
+    const duplicated: ContentPost = {
+      id: crypto.randomUUID(),
+      title: `${source.title} (Salinan)`,
+      scheduledAt: nextDate.toISOString(),
+      status: 'draft',
+      platforms: clonedPlatforms,
+      reminderEnabled: source.reminderEnabled,
+      remindedBefore: false,
+      remindedOnTime: false,
+      notes: source.notes,
+      createdAt: now,
+      updatedAt: now
+    }
+
+    const saved = window.api ? await window.api.savePost(duplicated) : duplicated
+    setPosts((prev) => [...prev, saved])
+    setSelectedPostId(saved.id)
+    pushToast(`Jadwal diduplikat ke ${formatDateTimeID(saved.scheduledAt)}`)
+  }
+
+  const handleMoveOverdueToToday = async (post: ContentPost): Promise<void> => {
+    const original = new Date(post.scheduledAt)
+    const todayTarget = new Date()
+    todayTarget.setHours(original.getHours(), original.getMinutes(), 0, 0)
+    // If that hour already passed today, bump to next full hour
+    if (todayTarget.getTime() < Date.now()) {
+      const bumped = new Date()
+      bumped.setMinutes(0, 0, 0)
+      bumped.setHours(bumped.getHours() + 1)
+      todayTarget.setTime(bumped.getTime())
+    }
+
+    const updated: ContentPost = {
+      ...post,
+      scheduledAt: todayTarget.toISOString(),
+      updatedAt: new Date().toISOString()
+    }
+
+    const saved = window.api ? await window.api.savePost(updated) : updated
+    setPosts((prev) => prev.map((p) => (p.id === saved.id ? saved : p)))
+    pushToast(`"${saved.title}" digeser ke hari ini jam ${formatTimeID(saved.scheduledAt)}`)
   }
 
   const handleDeletePost = async (postId: string): Promise<void> => {
@@ -278,7 +402,6 @@ export default function App() {
     pushToast('Notifikasi tes dikirim ke Windows', 'info')
   }
 
-  // R-27: Explicit, descriptive Loading state
   if (loading) {
     return (
       <div
@@ -297,7 +420,6 @@ export default function App() {
     )
   }
 
-  // R-27: Explicit, actionable Error state
   if (loadError) {
     return (
       <div
@@ -343,6 +465,7 @@ export default function App() {
         statusFilter={statusFilter}
         platformFilter={platformFilter}
         searchQuery={searchQuery}
+        searchInputRef={searchInputRef}
         collapsed={sidebarCollapsed}
         onToggleCollapse={() => setSidebarCollapsed((c) => !c)}
         onStatusFilterChange={setStatusFilter}
@@ -351,12 +474,37 @@ export default function App() {
         onCreatePost={() => handleOpenCreateModal()}
         onImportFolder={handleImportSingleFolder}
         onSelectPost={handleSelectPost}
+        onMoveOverdueToToday={handleMoveOverdueToToday}
         onScheduleInboxItem={(folder) => handleOpenCreateModal(undefined, folder)}
         onRefreshInbox={refreshInbox}
         onOpenSettings={() => setIsSettingsOpen(true)}
       />
 
       <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
+        {/* Active Filter Indicator Bar (prevents hidden-schedule confusion) */}
+        {activeFilterParts.length > 0 && (
+          <div
+            role="status"
+            className="mx-4 mt-4 flex flex-wrap items-center justify-between gap-2 rounded-md border border-control bg-linen px-4 py-2 text-xs"
+          >
+            <div className="flex flex-wrap items-center gap-2 text-ink">
+              <Filter className="h-3.5 w-3.5 shrink-0 text-ink-secondary" aria-hidden="true" />
+              <span className="font-bold">Filter aktif:</span>
+              <span>{activeFilterParts.join(' · ')}</span>
+              <span className="font-mono text-ink-secondary">
+                ({filteredPosts.length} dari {posts.length} jadwal tampil)
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={resetAllFilters}
+              className="rounded-md bg-ink px-2.5 py-1 text-xs font-semibold text-white transition hover:bg-ink-secondary"
+            >
+              Tampilkan Semua
+            </button>
+          </div>
+        )}
+
         {showUpcomingBanner && upcomingPost && (
           <div
             role="status"
@@ -397,6 +545,7 @@ export default function App() {
         )}
 
         <ContentCalendar
+          ref={calendarRef}
           posts={filteredPosts}
           platforms={settings.platforms}
           onSelectPost={handleSelectPost}
@@ -411,6 +560,7 @@ export default function App() {
         platforms={settings.platforms}
         onClose={() => setSelectedPostId(null)}
         onEdit={handleOpenEditModal}
+        onDuplicate={handleDuplicatePost}
         onUpdatePost={handleSavePost}
         onDeletePost={handleDeletePost}
         onPostSynced={handlePostSynced}

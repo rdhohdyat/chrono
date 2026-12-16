@@ -6,9 +6,15 @@ import listPlugin from '@fullcalendar/list'
 import FullCalendar from '@fullcalendar/react'
 import timeGridPlugin from '@fullcalendar/timegrid'
 import { Check, Film } from 'lucide-react'
-import { useMemo } from 'react'
+import { forwardRef, useImperativeHandle, useMemo, useRef } from 'react'
 import { ContentPost, PlatformConfig } from '../../types'
 import { formatTimeID, getStatusMeta, toMediaUrl } from '../../utils/media'
+
+export interface ContentCalendarHandle {
+  goToday: () => void
+  goPrev: () => void
+  goNext: () => void
+}
 
 interface ContentCalendarProps {
   posts: ContentPost[]
@@ -19,230 +25,232 @@ interface ContentCalendarProps {
   onDropInboxFolder: (folderPath: string, dropDate: Date) => void
 }
 
-export function ContentCalendar({
-  posts,
-  platforms,
-  onSelectPost,
-  onDateClick,
-  onMovePost,
-  onDropInboxFolder
-}: ContentCalendarProps) {
-  const events = useMemo(
-    () =>
-      posts.map((post) => ({
-        id: post.id,
-        title: post.title,
-        start: post.scheduledAt,
-        allDay: false,
-        extendedProps: { post }
-      })),
-    [posts]
-  )
+export const ContentCalendar = forwardRef<ContentCalendarHandle, ContentCalendarProps>(
+  function ContentCalendar(
+    { posts, platforms, onSelectPost, onDateClick, onMovePost, onDropInboxFolder },
+    ref
+  ) {
+    const calendarRef = useRef<FullCalendar | null>(null)
 
-  const handleEventClick = (arg: EventClickArg): void => {
-    const post = arg.event.extendedProps.post as ContentPost | undefined
-    if (post) {
-      onSelectPost(post)
-    }
-  }
+    useImperativeHandle(ref, () => ({
+      goToday: () => calendarRef.current?.getApi().today(),
+      goPrev: () => calendarRef.current?.getApi().prev(),
+      goNext: () => calendarRef.current?.getApi().next()
+    }))
 
-  const handleDateClick = (arg: DateClickArg): void => {
-    const clicked = new Date(arg.date)
-    if (arg.allDay) {
-      clicked.setHours(18, 0, 0, 0)
-    }
-    onDateClick(clicked)
-  }
+    const events = useMemo(
+      () =>
+        posts.map((post) => ({
+          id: post.id,
+          title: post.title,
+          start: post.scheduledAt,
+          allDay: false,
+          extendedProps: { post }
+        })),
+      [posts]
+    )
 
-  const handleEventDrop = (arg: EventDropArg): void => {
-    const post = arg.event.extendedProps.post as ContentPost | undefined
-    const nextStart = arg.event.start
-    if (!post || !nextStart) {
-      arg.revert()
-      return
+    const handleEventClick = (arg: EventClickArg): void => {
+      const post = arg.event.extendedProps.post as ContentPost | undefined
+      if (post) {
+        onSelectPost(post)
+      }
     }
 
-    const updatedDate = new Date(nextStart)
-    if (arg.view.type === 'dayGridMonth') {
-      const original = new Date(post.scheduledAt)
-      updatedDate.setHours(original.getHours(), original.getMinutes(), 0, 0)
+    const handleDateClick = (arg: DateClickArg): void => {
+      const clicked = new Date(arg.date)
+      if (arg.allDay) {
+        clicked.setHours(18, 0, 0, 0)
+      }
+      onDateClick(clicked)
     }
-    onMovePost(post.id, updatedDate)
-  }
 
-  const handleExternalDrop = (info: DropArg): void => {
-    const folderPath = info.draggedEl.getAttribute('data-folder-path')
-    if (!folderPath) return
+    const handleEventDrop = (arg: EventDropArg): void => {
+      const post = arg.event.extendedProps.post as ContentPost | undefined
+      const nextStart = arg.event.start
+      if (!post || !nextStart) {
+        arg.revert()
+        return
+      }
 
-    const dropDate = new Date(info.date)
-    if (info.allDay) {
-      dropDate.setHours(18, 0, 0, 0)
+      const updatedDate = new Date(nextStart)
+      if (arg.view.type === 'dayGridMonth') {
+        const original = new Date(post.scheduledAt)
+        updatedDate.setHours(original.getHours(), original.getMinutes(), 0, 0)
+      }
+      onMovePost(post.id, updatedDate)
     }
-    onDropInboxFolder(folderPath, dropDate)
-  }
 
-  const handleEventReceive = (info: EventReceiveArg): void => {
-    info.event.remove()
-  }
+    const handleExternalDrop = (info: DropArg): void => {
+      const folderPath = info.draggedEl.getAttribute('data-folder-path')
+      if (!folderPath) return
 
-  const renderEventContent = (eventInfo: EventContentArg) => {
-    const post = eventInfo.event.extendedProps.post as ContentPost | undefined
-    if (!post) return null
+      const dropDate = new Date(info.date)
+      if (info.allDay) {
+        dropDate.setHours(18, 0, 0, 0)
+      }
+      onDropInboxFolder(folderPath, dropDate)
+    }
 
-    const statusMeta = getStatusMeta(post.status)
-    const enabledPlatforms = platforms.filter((p) => post.platforms[p.id]?.enabled)
-    const isListView = eventInfo.view.type.startsWith('list')
-    const thumbUrl = post.thumbnailPath ? toMediaUrl(post.thumbnailPath) : ''
+    const handleEventReceive = (info: EventReceiveArg): void => {
+      info.event.remove()
+    }
 
-    if (isListView) {
-      return (
-        <div className="flex items-center justify-between gap-3 py-1">
-          <div className="flex min-w-0 items-center gap-2.5">
-            {thumbUrl ? (
-              <img
-                src={thumbUrl}
-                alt=""
-                width={28}
-                height={28}
-                className="h-7 w-7 shrink-0 rounded border border-rule object-cover"
-              />
-            ) : (
-              <span
-                aria-hidden="true"
-                className="h-2 w-2 shrink-0 rounded-full"
-                style={{ backgroundColor: statusMeta.dot }}
-              />
-            )}
-            <span className="truncate font-semibold text-ink">{post.title}</span>
-          </div>
-          <div className="flex shrink-0 items-center gap-2">
-            <div className="flex items-center gap-1.5">
-              {enabledPlatforms.map((platform) => {
-                const isPosted = post.platforms[platform.id]?.posted
-                return (
-                  <span
-                    key={platform.id}
-                    className="inline-flex items-center gap-1 rounded border border-rule bg-ivory px-1.5 py-0.5 text-[11px] font-medium text-ink"
-                  >
-                    <span
-                      aria-hidden="true"
-                      className="h-1.5 w-1.5 rounded-full"
-                      style={{ backgroundColor: platform.color }}
-                    />
-                    {platform.name}
-                    {isPosted && (
-                      <Check className="h-3 w-3 text-[#166534]" aria-label="Sudah dipost" />
-                    )}
-                  </span>
-                )
-              })}
+    const renderEventContent = (eventInfo: EventContentArg) => {
+      const post = eventInfo.event.extendedProps.post as ContentPost | undefined
+      if (!post) return null
+
+      const statusMeta = getStatusMeta(post.status)
+      const enabledPlatforms = platforms.filter((p) => post.platforms[p.id]?.enabled)
+      const isListView = eventInfo.view.type.startsWith('list')
+      const thumbUrl = post.thumbnailPath ? toMediaUrl(post.thumbnailPath) : ''
+
+      if (isListView) {
+        return (
+          <div className="flex items-center justify-between gap-3 py-1">
+            <div className="flex min-w-0 items-center gap-2.5">
+              {thumbUrl ? (
+                <img
+                  src={thumbUrl}
+                  alt=""
+                  width={28}
+                  height={28}
+                  className="h-7 w-7 shrink-0 rounded border border-rule object-cover"
+                />
+              ) : (
+                <span
+                  aria-hidden="true"
+                  className="h-2 w-2 shrink-0 rounded-full"
+                  style={{ backgroundColor: statusMeta.dot }}
+                />
+              )}
+              <span className="truncate font-semibold text-ink">{post.title}</span>
             </div>
-            <span
-              className={`rounded border px-2 py-0.5 text-[11px] font-semibold ${statusMeta.bg} ${statusMeta.text} ${statusMeta.border}`}
-            >
-              {statusMeta.label}
-            </span>
-          </div>
-        </div>
-      )
-    }
-
-    // Flat editorial cue strip (no decorative left stripe, no floating shadows)
-    return (
-      <div
-        className={`flex w-full items-center gap-1.5 overflow-hidden rounded border px-1.5 py-1 transition hover:border-ink ${statusMeta.bg} ${statusMeta.border}`}
-      >
-        {thumbUrl && (
-          <img
-            src={thumbUrl}
-            alt=""
-            width={24}
-            height={24}
-            className="h-6 w-6 shrink-0 rounded-[3px] border border-rule object-cover"
-          />
-        )}
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center justify-between gap-1">
-            <span
-              className={`inline-flex items-center gap-1 font-mono text-[10.5px] font-bold tabular-nums ${statusMeta.text}`}
-            >
-              {formatTimeID(post.scheduledAt)}
-              {post.status === 'posted' && (
-                <Check className="h-2.5 w-2.5" aria-label="Posted" />
-              )}
-              {!thumbUrl && post.videoPath && (
-                <Film className="h-2.5 w-2.5" aria-hidden="true" />
-              )}
-            </span>
-            {enabledPlatforms.length > 0 && (
-              <div className="flex items-center gap-1">
+            <div className="flex shrink-0 items-center gap-2">
+              <div className="flex items-center gap-1.5">
                 {enabledPlatforms.map((platform) => {
                   const isPosted = post.platforms[platform.id]?.posted
                   return (
                     <span
                       key={platform.id}
-                      title={`${platform.name}${isPosted ? ' (Sudah dipost)' : ''}`}
-                      className="h-2 w-2 rounded-full"
-                      style={{
-                        backgroundColor: platform.color,
-                        opacity: isPosted ? 0.35 : 1
-                      }}
-                    />
+                      className="inline-flex items-center gap-1 rounded border border-rule bg-ivory px-1.5 py-0.5 text-[11px] font-medium text-ink"
+                    >
+                      <span
+                        aria-hidden="true"
+                        className="h-1.5 w-1.5 rounded-full"
+                        style={{ backgroundColor: platform.color }}
+                      />
+                      {platform.name}
+                      {isPosted && (
+                        <Check className="h-3 w-3 text-[#166534]" aria-label="Sudah dipost" />
+                      )}
+                    </span>
                   )
                 })}
               </div>
-            )}
+              <span
+                className={`rounded border px-2 py-0.5 text-[11px] font-semibold ${statusMeta.bg} ${statusMeta.text} ${statusMeta.border}`}
+              >
+                {statusMeta.label}
+              </span>
+            </div>
           </div>
-          <div className="truncate text-[11.5px] font-semibold leading-snug text-ink">
-            {post.title}
+        )
+      }
+
+      return (
+        <div
+          className={`flex w-full items-center gap-1.5 overflow-hidden rounded border px-1.5 py-1 transition hover:border-ink ${statusMeta.bg} ${statusMeta.border}`}
+        >
+          {thumbUrl && (
+            <img
+              src={thumbUrl}
+              alt=""
+              width={24}
+              height={24}
+              className="h-6 w-6 shrink-0 rounded-[3px] border border-rule object-cover"
+            />
+          )}
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center justify-between gap-1">
+              <span
+                className={`inline-flex items-center gap-1 font-mono text-[10.5px] font-bold tabular-nums ${statusMeta.text}`}
+              >
+                {formatTimeID(post.scheduledAt)}
+                {post.status === 'posted' && <Check className="h-2.5 w-2.5" aria-label="Posted" />}
+                {!thumbUrl && post.videoPath && <Film className="h-2.5 w-2.5" aria-hidden="true" />}
+              </span>
+              {enabledPlatforms.length > 0 && (
+                <div className="flex items-center gap-1">
+                  {enabledPlatforms.map((platform) => {
+                    const isPosted = post.platforms[platform.id]?.posted
+                    return (
+                      <span
+                        key={platform.id}
+                        title={`${platform.name}${isPosted ? ' (Sudah dipost)' : ''}`}
+                        className="h-2 w-2 rounded-full"
+                        style={{
+                          backgroundColor: platform.color,
+                          opacity: isPosted ? 0.35 : 1
+                        }}
+                      />
+                    )
+                  })}
+                </div>
+              )}
+            </div>
+            <div className="truncate text-[11.5px] font-semibold leading-snug text-ink">
+              {post.title}
+            </div>
           </div>
         </div>
-      </div>
+      )
+    }
+
+    return (
+      <section
+        id="main-calendar"
+        tabIndex={-1}
+        aria-label="Kalender jadwal konten"
+        className="flex h-full flex-1 flex-col overflow-hidden bg-paper p-4 focus:outline-none"
+      >
+        <div className="flex-1 overflow-hidden rounded-lg border border-rule bg-ivory p-4">
+          <FullCalendar
+            ref={calendarRef}
+            plugins={[dayGridPlugin, timeGridPlugin, listPlugin, interactionPlugin]}
+            initialView="dayGridMonth"
+            locale={idLocale}
+            height="100%"
+            headerToolbar={{
+              left: 'prev,next today',
+              center: 'title',
+              right: 'dayGridMonth,timeGridWeek,timeGridDay,listWeek'
+            }}
+            buttonText={{
+              today: 'Hari Ini',
+              month: 'Bulan',
+              week: 'Minggu',
+              day: 'Hari',
+              list: 'Agenda'
+            }}
+            editable={true}
+            droppable={true}
+            selectable={false}
+            dayMaxEvents={3}
+            eventDisplay="block"
+            slotMinTime="05:00:00"
+            slotMaxTime="24:00:00"
+            nowIndicator={true}
+            events={events}
+            eventContent={renderEventContent}
+            eventClick={handleEventClick}
+            dateClick={handleDateClick}
+            eventDrop={handleEventDrop}
+            drop={handleExternalDrop}
+            eventReceive={handleEventReceive}
+          />
+        </div>
+      </section>
     )
   }
-
-  return (
-    <section
-      id="main-calendar"
-      tabIndex={-1}
-      aria-label="Kalender jadwal konten"
-      className="flex h-full flex-1 flex-col overflow-hidden bg-paper p-4 focus:outline-none"
-    >
-      <div className="flex-1 overflow-hidden rounded-lg border border-rule bg-ivory p-4">
-        <FullCalendar
-          plugins={[dayGridPlugin, timeGridPlugin, listPlugin, interactionPlugin]}
-          initialView="dayGridMonth"
-          locale={idLocale}
-          height="100%"
-          headerToolbar={{
-            left: 'prev,next today',
-            center: 'title',
-            right: 'dayGridMonth,timeGridWeek,timeGridDay,listWeek'
-          }}
-          buttonText={{
-            today: 'Hari Ini',
-            month: 'Bulan',
-            week: 'Minggu',
-            day: 'Hari',
-            list: 'Agenda'
-          }}
-          editable={true}
-          droppable={true}
-          selectable={false}
-          dayMaxEvents={3}
-          eventDisplay="block"
-          slotMinTime="05:00:00"
-          slotMaxTime="24:00:00"
-          nowIndicator={true}
-          events={events}
-          eventContent={renderEventContent}
-          eventClick={handleEventClick}
-          dateClick={handleDateClick}
-          eventDrop={handleEventDrop}
-          drop={handleExternalDrop}
-          eventReceive={handleEventReceive}
-        />
-      </div>
-    </section>
-  )
-}
+)

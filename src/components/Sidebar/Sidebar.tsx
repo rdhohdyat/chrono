@@ -1,5 +1,7 @@
 import { Draggable } from '@fullcalendar/interaction'
 import {
+  AlertCircle,
+  CalendarArrowUp,
   Check,
   Clock,
   FileText,
@@ -16,7 +18,7 @@ import {
   Settings,
   X
 } from 'lucide-react'
-import React, { useEffect, useRef, useState } from 'react'
+import React, { RefObject, useEffect, useRef, useState } from 'react'
 import { ContentPost, PlatformConfig, PostStatus, ScannedFolderData } from '../../types'
 import { formatTimeID, getFileName, getStatusMeta, isTodayIso, toMediaUrl } from '../../utils/media'
 
@@ -29,6 +31,7 @@ interface SidebarProps {
   statusFilter: PostStatus | 'all'
   platformFilter: string
   searchQuery: string
+  searchInputRef?: RefObject<HTMLInputElement>
   collapsed: boolean
   onToggleCollapse: () => void
   onStatusFilterChange: (status: PostStatus | 'all') => void
@@ -37,6 +40,7 @@ interface SidebarProps {
   onCreatePost: () => void
   onImportFolder: () => void
   onSelectPost: (post: ContentPost) => void
+  onMoveOverdueToToday: (post: ContentPost) => void
   onScheduleInboxItem: (folder: ScannedFolderData) => void
   onRefreshInbox: () => void
   onOpenSettings: () => void
@@ -58,6 +62,7 @@ export function Sidebar({
   statusFilter,
   platformFilter,
   searchQuery,
+  searchInputRef,
   collapsed,
   onToggleCollapse,
   onStatusFilterChange,
@@ -66,6 +71,7 @@ export function Sidebar({
   onCreatePost,
   onImportFolder,
   onSelectPost,
+  onMoveOverdueToToday,
   onScheduleInboxItem,
   onRefreshInbox,
   onOpenSettings
@@ -86,6 +92,13 @@ export function Sidebar({
       draggable.destroy()
     }
   }, [collapsed, activeTab, inboxItems.length])
+
+  const startOfToday = new Date()
+  startOfToday.setHours(0, 0, 0, 0)
+
+  const overduePosts = posts
+    .filter((p) => p.status !== 'posted' && new Date(p.scheduledAt).getTime() < startOfToday.getTime())
+    .sort((a, b) => new Date(b.scheduledAt).getTime() - new Date(a.scheduledAt).getTime())
 
   const todayPosts = posts
     .filter((p) => isTodayIso(p.scheduledAt))
@@ -208,7 +221,17 @@ export function Sidebar({
         >
           <Settings className="h-4 w-4" aria-hidden="true" />
         </button>
-      </aside>
+        {/* Keyboard Shortcut Footer */}
+      <div className="border-t border-rule bg-paper px-4 py-2 font-mono text-[10.5px] text-ink-secondary">
+        <span>N Baru</span>
+        <span className="mx-1.5 text-rule">|</span>
+        <span>/ Cari</span>
+        <span className="mx-1.5 text-rule">|</span>
+        <span>T Hari Ini</span>
+        <span className="mx-1.5 text-rule">|</span>
+        <span>[ ] Bulan</span>
+      </div>
+    </aside>
     )
   }
 
@@ -388,6 +411,7 @@ export function Sidebar({
                   className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-secondary"
                 />
                 <input
+                  ref={searchInputRef}
                   id="sidebar-search"
                   type="text"
                   value={searchQuery}
@@ -407,6 +431,59 @@ export function Sidebar({
                 )}
               </div>
             </div>
+
+            {/* Overdue Unposted Section (shown only when real overdue posts exist) */}
+            {overduePosts.length > 0 && (
+              <section className="mt-5" aria-labelledby="overdue-heading">
+                <div className="mb-2 flex items-center justify-between">
+                  <h2
+                    id="overdue-heading"
+                    className="inline-flex items-center gap-1.5 text-xs font-bold tracking-wide text-[#991B1B]"
+                  >
+                    <AlertCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Terlewat (Belum Dipost)</span>
+                  </h2>
+                  <span className="font-mono text-xs font-bold tabular-nums text-[#991B1B]">
+                    {overduePosts.length}
+                  </span>
+                </div>
+
+                <div className="divide-y divide-rule border-y border-[#E5A3A3] bg-[#FEF2F2]/60">
+                  {overduePosts.map((post) => {
+                    const dateLabel = new Date(post.scheduledAt).toLocaleDateString('id-ID', {
+                      day: 'numeric',
+                      month: 'short'
+                    })
+                    return (
+                      <div key={post.id} className="flex items-center justify-between gap-2 px-2 py-2">
+                        <button
+                          type="button"
+                          onClick={() => onSelectPost(post)}
+                          className="min-w-0 flex-1 text-left"
+                        >
+                          <div className="font-mono text-[11px] font-semibold text-[#991B1B]">
+                            {dateLabel}, {formatTimeID(post.scheduledAt)}
+                          </div>
+                          <p className="truncate text-xs font-semibold text-ink hover:underline">
+                            {post.title}
+                          </p>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onMoveOverdueToToday(post)}
+                          title="Geser jadwal ke hari ini"
+                          aria-label={`Geser ${post.title} ke hari ini`}
+                          className="inline-flex shrink-0 items-center gap-1 rounded border border-control bg-ivory px-2 py-1 text-[11px] font-semibold text-ink transition hover:bg-linen"
+                        >
+                          <CalendarArrowUp className="h-3 w-3" aria-hidden="true" />
+                          <span>Hari Ini</span>
+                        </button>
+                      </div>
+                    )
+                  })}
+                </div>
+              </section>
+            )}
 
             {/* Today's Schedule: Flattened hairline-divided editorial list */}
             <section className="mt-5" aria-labelledby="today-heading">
@@ -733,6 +810,16 @@ export function Sidebar({
             )}
           </div>
         )}
+      </div>
+      {/* Keyboard Shortcut Footer */}
+      <div className="border-t border-rule bg-paper px-4 py-2 font-mono text-[10.5px] text-ink-secondary">
+        <span>N Baru</span>
+        <span className="mx-1.5 text-rule">|</span>
+        <span>/ Cari</span>
+        <span className="mx-1.5 text-rule">|</span>
+        <span>T Hari Ini</span>
+        <span className="mx-1.5 text-rule">|</span>
+        <span>[ ] Bulan</span>
       </div>
     </aside>
   )
