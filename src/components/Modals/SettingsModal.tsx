@@ -1,7 +1,8 @@
-import { Plus, Send, Trash2, X } from 'lucide-react'
+import { Clock, Plus, Send, Trash2, X } from 'lucide-react'
 import React, { useEffect, useRef, useState } from 'react'
 import { useFocusTrap } from '../../hooks/useFocusTrap'
 import { AppSettings, PlatformConfig } from '../../types'
+import { normalizeSlots } from '../../utils/media'
 
 interface SettingsModalProps {
   isOpen: boolean
@@ -45,6 +46,9 @@ export function SettingsModal({
   const [newCaptionFile, setNewCaptionFile] = useState('')
   const [newPlatformColor, setNewPlatformColor] = useState('#1E3A5F')
   const [platformError, setPlatformError] = useState('')
+
+  const [newSlotTime, setNewSlotTime] = useState('20:00')
+  const [slotError, setSlotError] = useState('')
   const modalRef = useRef<HTMLDivElement | null>(null)
 
   useFocusTrap(modalRef, isOpen, onClose)
@@ -53,12 +57,15 @@ export function SettingsModal({
     if (!isOpen) return
     setDraft({
       ...settings,
-      platforms: settings.platforms.map((p) => ({ ...p }))
+      platforms: settings.platforms.map((p) => ({ ...p })),
+      autoScheduleSlots: normalizeSlots(settings.autoScheduleSlots || ['14:00', '18:00'])
     })
     setNewPlatformName('')
     setNewCaptionFile('')
     setNewPlatformColor('#1E3A5F')
     setPlatformError('')
+    setNewSlotTime('20:00')
+    setSlotError('')
     setSaving(false)
   }, [isOpen, settings])
 
@@ -129,6 +136,34 @@ export function SettingsModal({
       ...prev,
       platforms: prev.platforms.filter((p) => p.id !== id)
     }))
+  }
+
+  const handleAddSlot = (): void => {
+    if (!newSlotTime) {
+      setSlotError('Pilih jam terlebih dahulu.')
+      return
+    }
+    if (draft.autoScheduleSlots.includes(newSlotTime)) {
+      setSlotError(`Slot jam ${newSlotTime} sudah ada.`)
+      return
+    }
+    setDraft((prev) => ({
+      ...prev,
+      autoScheduleSlots: normalizeSlots([...prev.autoScheduleSlots, newSlotTime])
+    }))
+    setSlotError('')
+  }
+
+  const handleRemoveSlot = (slot: string): void => {
+    if (draft.autoScheduleSlots.length <= 1) {
+      setSlotError('Minimal harus ada 1 slot jam jadwal otomatis.')
+      return
+    }
+    setDraft((prev) => ({
+      ...prev,
+      autoScheduleSlots: prev.autoScheduleSlots.filter((s) => s !== slot)
+    }))
+    setSlotError('')
   }
 
   const handleSubmit = async (e: React.FormEvent): Promise<void> => {
@@ -212,7 +247,73 @@ export function SettingsModal({
             </div>
           </section>
 
-          {/* 2. Platform Management */}
+          {/* 2. Auto-Schedule Time Slots */}
+          <section className="py-5" aria-labelledby="settings-slots-heading">
+            <h3 id="settings-slots-heading" className="text-xs font-bold tracking-wide text-ink">
+              Slot Jam Jadwal Otomatis
+            </h3>
+            <p className="mt-1 text-xs leading-relaxed text-ink-secondary">
+              Chrono akan otomatis mengisi slot kosong terdekat sesuai jam rutin postingmu di bawah
+              ini (berlaku untuk tombol Auto di Inbox, Form Jadwal, dan drag ke kalender).
+            </p>
+
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              {draft.autoScheduleSlots.map((slot) => (
+                <div
+                  key={slot}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-control bg-paper px-2.5 py-1.5 font-mono text-xs font-bold text-ink"
+                >
+                  <Clock className="h-3.5 w-3.5 text-vermilion-text" aria-hidden="true" />
+                  <span>{slot}</span>
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveSlot(slot)}
+                    aria-label={`Hapus slot jam ${slot}`}
+                    className="ml-0.5 rounded p-0.5 text-ink-secondary transition hover:bg-linen hover:text-[#991B1B]"
+                  >
+                    <X className="h-3 w-3" aria-hidden="true" />
+                  </button>
+                </div>
+              ))}
+            </div>
+
+            <div className="mt-3 flex flex-wrap items-end gap-2">
+              <div>
+                <label
+                  htmlFor="new-auto-slot-time"
+                  className="mb-1 block text-[11px] font-semibold text-ink-secondary"
+                >
+                  Tambah jam rutin
+                </label>
+                <input
+                  id="new-auto-slot-time"
+                  type="time"
+                  value={newSlotTime}
+                  onChange={(e) => {
+                    setNewSlotTime(e.target.value)
+                    setSlotError('')
+                  }}
+                  className="rounded-md border border-control bg-ivory px-3 py-1.5 font-mono text-xs text-ink focus:border-ink"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={handleAddSlot}
+                className="inline-flex items-center gap-1 rounded-md bg-ink px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-ink-secondary"
+              >
+                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Tambah Slot</span>
+              </button>
+            </div>
+
+            {slotError && (
+              <p role="alert" className="mt-2 text-xs font-semibold text-[#991B1B]">
+                {slotError}
+              </p>
+            )}
+          </section>
+
+          {/* 3. Platform Management */}
           <section className="py-5" aria-labelledby="settings-platforms-heading">
             <h3
               id="settings-platforms-heading"

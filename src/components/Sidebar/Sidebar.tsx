@@ -2,6 +2,7 @@ import { Draggable } from '@fullcalendar/interaction'
 import {
   AlertCircle,
   CalendarArrowUp,
+  CalendarCheck,
   Check,
   Clock,
   FileText,
@@ -42,6 +43,8 @@ interface SidebarProps {
   onSelectPost: (post: ContentPost) => void
   onMoveOverdueToToday: (post: ContentPost) => void
   onScheduleInboxItem: (folder: ScannedFolderData) => void
+  onAutoScheduleInboxItem: (folder: ScannedFolderData) => void
+  onAutoScheduleAllInbox: () => void
   onRefreshInbox: () => void
   onOpenSettings: () => void
 }
@@ -73,6 +76,8 @@ export function Sidebar({
   onSelectPost,
   onMoveOverdueToToday,
   onScheduleInboxItem,
+  onAutoScheduleInboxItem,
+  onAutoScheduleAllInbox,
   onRefreshInbox,
   onOpenSettings
 }: SidebarProps) {
@@ -727,10 +732,20 @@ export function Sidebar({
               </div>
             ) : (
               <>
-                <p className="mb-3 border-b border-rule pb-2.5 text-xs text-ink-secondary">
-                  Seret kartu ke tanggal di kalender, atau klik <strong>Jadwalkan</strong> untuk
-                  memilih waktu lewat form.
-                </p>
+                <div className="mb-3 space-y-2 border-b border-rule pb-3">
+                  <button
+                    type="button"
+                    onClick={onAutoScheduleAllInbox}
+                    className="flex w-full items-center justify-center gap-1.5 rounded-md bg-ink px-3 py-2 text-xs font-semibold text-white transition hover:bg-ink-secondary"
+                  >
+                    <CalendarCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Jadwalkan Semua Otomatis ({inboxItems.length})</span>
+                  </button>
+                  <p className="text-[11px] leading-snug text-ink-secondary">
+                    Otomatis mengisi slot jam rutin kosong terdekat, atau seret kartu ke tanggal di
+                    kalender.
+                  </p>
+                </div>
 
                 <div ref={inboxListRef} className="space-y-2.5">
                   {inboxItems.map((item) => {
@@ -785,22 +800,33 @@ export function Sidebar({
                           </div>
                         </div>
 
-                        <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-rule pt-2">
+                        <div className="mt-2.5 flex items-center justify-between gap-1.5 border-t border-rule pt-2">
                           <button
                             type="button"
                             onClick={() => handleOpenInboxExplorer(item)}
-                            className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs font-medium text-ink-secondary transition hover:bg-linen hover:text-ink"
+                            className="inline-flex items-center gap-1 rounded px-1.5 py-1 text-xs font-medium text-ink-secondary transition hover:bg-linen hover:text-ink"
                           >
                             <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
                             <span>Explorer</span>
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => onScheduleInboxItem(item)}
-                            className="rounded-md border border-ink bg-ivory px-2.5 py-1 text-xs font-semibold text-ink transition hover:bg-ink hover:text-white"
-                          >
-                            Jadwalkan
-                          </button>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => onAutoScheduleInboxItem(item)}
+                              title="Jadwalkan otomatis ke slot kosong terdekat"
+                              className="inline-flex items-center gap-1 rounded-md bg-vermilion px-2.5 py-1 text-xs font-semibold text-white transition hover:bg-vermilion-hover"
+                            >
+                              <CalendarCheck className="h-3 w-3" aria-hidden="true" />
+                              <span>Auto</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onScheduleInboxItem(item)}
+                              className="rounded-md border border-control bg-ivory px-2 py-1 text-xs font-semibold text-ink transition hover:bg-linen"
+                            >
+                              Atur
+                            </button>
+                          </div>
                         </div>
                       </div>
                     )

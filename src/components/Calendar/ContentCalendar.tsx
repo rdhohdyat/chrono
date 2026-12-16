@@ -8,7 +8,7 @@ import timeGridPlugin from '@fullcalendar/timegrid'
 import { Check, Film } from 'lucide-react'
 import { forwardRef, useImperativeHandle, useMemo, useRef } from 'react'
 import { ContentPost, PlatformConfig } from '../../types'
-import { formatTimeID, getStatusMeta, toMediaUrl } from '../../utils/media'
+import { findBestSlotOnDate, formatTimeID, getStatusMeta, toMediaUrl } from '../../utils/media'
 
 export interface ContentCalendarHandle {
   goToday: () => void
@@ -19,6 +19,7 @@ export interface ContentCalendarHandle {
 interface ContentCalendarProps {
   posts: ContentPost[]
   platforms: PlatformConfig[]
+  autoScheduleSlots: string[]
   onSelectPost: (post: ContentPost) => void
   onDateClick: (date: Date) => void
   onMovePost: (postId: string, newDate: Date) => void
@@ -27,7 +28,7 @@ interface ContentCalendarProps {
 
 export const ContentCalendar = forwardRef<ContentCalendarHandle, ContentCalendarProps>(
   function ContentCalendar(
-    { posts, platforms, onSelectPost, onDateClick, onMovePost, onDropInboxFolder },
+    { posts, platforms, autoScheduleSlots, onSelectPost, onDateClick, onMovePost, onDropInboxFolder },
     ref
   ) {
     const calendarRef = useRef<FullCalendar | null>(null)
@@ -58,10 +59,9 @@ export const ContentCalendar = forwardRef<ContentCalendarHandle, ContentCalendar
     }
 
     const handleDateClick = (arg: DateClickArg): void => {
-      const clicked = new Date(arg.date)
-      if (arg.allDay) {
-        clicked.setHours(18, 0, 0, 0)
-      }
+      const clicked = arg.allDay
+        ? findBestSlotOnDate(new Date(arg.date), posts, autoScheduleSlots)
+        : new Date(arg.date)
       onDateClick(clicked)
     }
 
@@ -85,10 +85,9 @@ export const ContentCalendar = forwardRef<ContentCalendarHandle, ContentCalendar
       const folderPath = info.draggedEl.getAttribute('data-folder-path')
       if (!folderPath) return
 
-      const dropDate = new Date(info.date)
-      if (info.allDay) {
-        dropDate.setHours(18, 0, 0, 0)
-      }
+      const dropDate = info.allDay
+        ? findBestSlotOnDate(new Date(info.date), posts, autoScheduleSlots)
+        : new Date(info.date)
       onDropInboxFolder(folderPath, dropDate)
     }
 

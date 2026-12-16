@@ -1,5 +1,6 @@
 import {
   Bell,
+  CalendarCheck,
   FileText,
   Film,
   FolderSearch,
@@ -17,13 +18,21 @@ import {
   PostStatus,
   ScannedFolderData
 } from '../../types'
-import { getFileName, toDateTimeLocalValue, toMediaUrl } from '../../utils/media'
+import {
+  findNextAvailableSlots,
+  getFileName,
+  normalizeSlots,
+  toDateTimeLocalValue,
+  toMediaUrl
+} from '../../utils/media'
 
 interface PostFormModalProps {
   isOpen: boolean
   editingPost: ContentPost | null
   initialFolderData?: ScannedFolderData | null
   defaultDate?: Date | null
+  posts: ContentPost[]
+  autoScheduleSlots: string[]
   platforms: PlatformConfig[]
   onClose: () => void
   onSave: (post: ContentPost) => Promise<void>
@@ -53,6 +62,8 @@ export function PostFormModal({
   editingPost,
   initialFolderData,
   defaultDate,
+  posts,
+  autoScheduleSlots,
   platforms,
   onClose,
   onSave,
@@ -128,11 +139,8 @@ export function PostFormModal({
       }
       setSelectedPlatforms(map)
     } else {
-      const initialDate = defaultDate ? new Date(defaultDate) : new Date()
-      if (!defaultDate) {
-        initialDate.setMinutes(0, 0, 0)
-        initialDate.setHours(initialDate.getHours() + 1)
-      }
+      const nextAutoSlot = findNextAvailableSlots(posts, autoScheduleSlots, 1)[0]
+      const initialDate = defaultDate ? new Date(defaultDate) : nextAutoSlot || new Date()
 
       setTitle('')
       setScheduledAtInput(toDateTimeLocalValue(initialDate))
@@ -153,7 +161,10 @@ export function PostFormModal({
         applyScannedFolder(initialFolderData, true)
       }
     }
-  }, [isOpen, editingPost, initialFolderData, defaultDate, platforms])
+    if (isOpen) {
+      // Dependencies kept focused on modal open context
+    }
+  }, [isOpen, editingPost, initialFolderData, defaultDate, platforms, posts, autoScheduleSlots])
 
   if (!isOpen) return null
 
@@ -251,6 +262,24 @@ export function PostFormModal({
     } finally {
       setSaving(false)
     }
+  }
+
+  const normalizedSlots = normalizeSlots(autoScheduleSlots)
+
+  const handleApplyNextAutoSlot = (): void => {
+    const otherPosts = editingPost ? posts.filter((p) => p.id !== editingPost.id) : posts
+    const slot = findNextAvailableSlots(otherPosts, normalizedSlots, 1)[0]
+    if (slot) {
+      setScheduledAtInput(toDateTimeLocalValue(slot))
+    }
+  }
+
+  const handleApplyQuickSlotHour = (slot: string): void => {
+    const [h, m] = slot.split(':').map(Number)
+    const base = scheduledAtInput ? new Date(scheduledAtInput) : new Date()
+    if (Number.isNaN(base.getTime())) return
+    base.setHours(h, m, 0, 0)
+    setScheduledAtInput(toDateTimeLocalValue(base))
   }
 
   const detectedCaptionPlatformIds = Object.keys(detectedCaptions)
@@ -377,6 +406,26 @@ export function PostFormModal({
                 onChange={(e) => setScheduledAtInput(e.target.value)}
                 className="w-full rounded-md border border-control bg-ivory px-3 py-2 font-mono text-sm tabular-nums text-ink focus:border-ink"
               />
+              <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={handleApplyNextAutoSlot}
+                  className="inline-flex items-center gap-1 rounded border border-vermilion-border bg-vermilion-soft px-2 py-0.5 text-[11px] font-semibold text-vermilion-text transition hover:bg-vermilion hover:text-white"
+                >
+                  <CalendarCheck className="h-3 w-3" aria-hidden="true" />
+                  <span>Slot Terdekat</span>
+                </button>
+                {normalizedSlots.map((slot) => (
+                  <button
+                    key={slot}
+                    type="button"
+                    onClick={() => handleApplyQuickSlotHour(slot)}
+                    className="rounded border border-rule bg-paper px-2 py-0.5 font-mono text-[11px] font-semibold text-ink transition hover:border-ink hover:bg-linen"
+                  >
+                    {slot}
+                  </button>
+                ))}
+              </div>
             </div>
 
             <div>

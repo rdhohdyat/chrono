@@ -14,7 +14,12 @@ import {
   PostStatus,
   ScannedFolderData
 } from './types'
-import { createPostFromScannedFolder, formatDateTimeID, formatTimeID } from './utils/media'
+import {
+  createPostFromScannedFolder,
+  findNextAvailableSlots,
+  formatDateTimeID,
+  formatTimeID
+} from './utils/media'
 
 export default function App() {
   const [posts, setPosts] = useState<ContentPost[]>([])
@@ -385,6 +390,45 @@ export default function App() {
     pushToast(`"${saved.title}" dijadwalkan ke ${formatDateTimeID(saved.scheduledAt)}`)
   }
 
+  const handleAutoScheduleInboxItem = async (folder: ScannedFolderData): Promise<void> => {
+    const slot = findNextAvailableSlots(posts, settings.autoScheduleSlots, 1)[0]
+    if (!slot) {
+      pushToast('Tidak ditemukan slot kosong yang tersedia', 'info')
+      return
+    }
+
+    const newPost = createPostFromScannedFolder(folder, settings.platforms, slot)
+    const saved = window.api ? await window.api.savePost(newPost) : newPost
+
+    setPosts((prev) => [...prev, saved])
+    setInboxItems((prev) => prev.filter((item) => item.folderPath !== folder.folderPath))
+    setSelectedPostId(saved.id)
+    pushToast(`"${saved.title}" dijadwalkan otomatis ke ${formatDateTimeID(saved.scheduledAt)}`)
+  }
+
+  const handleAutoScheduleAllInbox = async (): Promise<void> => {
+    if (inboxItems.length === 0) return
+
+    const slots = findNextAvailableSlots(posts, settings.autoScheduleSlots, inboxItems.length)
+    if (slots.length === 0) {
+      pushToast('Tidak ditemukan slot kosong untuk menjadwalkan Inbox', 'info')
+      return
+    }
+
+    const created: ContentPost[] = []
+    for (let i = 0; i < inboxItems.length && i < slots.length; i++) {
+      const folder = inboxItems[i]
+      const draftPost = createPostFromScannedFolder(folder, settings.platforms, slots[i])
+      const saved = window.api ? await window.api.savePost(draftPost) : draftPost
+      created.push(saved)
+    }
+
+    const scheduledFolders = new Set(created.map((p) => p.folderPath))
+    setPosts((prev) => [...prev, ...created])
+    setInboxItems((prev) => prev.filter((item) => !scheduledFolders.has(item.folderPath)))
+    pushToast(`${created.length} konten di Inbox dijadwalkan otomatis ke slot rutin`)
+  }
+
   const handleSaveSettings = async (nextSettings: AppSettings): Promise<void> => {
     const saved = window.api ? await window.api.saveSettings(nextSettings) : nextSettings
     setSettings(saved)
@@ -476,6 +520,8 @@ export default function App() {
         onSelectPost={handleSelectPost}
         onMoveOverdueToToday={handleMoveOverdueToToday}
         onScheduleInboxItem={(folder) => handleOpenCreateModal(undefined, folder)}
+        onAutoScheduleInboxItem={handleAutoScheduleInboxItem}
+        onAutoScheduleAllInbox={handleAutoScheduleAllInbox}
         onRefreshInbox={refreshInbox}
         onOpenSettings={() => setIsSettingsOpen(true)}
       />
@@ -548,6 +594,7 @@ export default function App() {
           ref={calendarRef}
           posts={filteredPosts}
           platforms={settings.platforms}
+          autoScheduleSlots={settings.autoScheduleSlots}
           onSelectPost={handleSelectPost}
           onDateClick={(date) => handleOpenCreateModal(date)}
           onMovePost={handleMovePost}
@@ -572,6 +619,8 @@ export default function App() {
         editingPost={editingPost}
         initialFolderData={initialFolderData}
         defaultDate={defaultModalDate}
+        posts={posts}
+        autoScheduleSlots={settings.autoScheduleSlots}
         platforms={settings.platforms}
         onClose={() => setIsPostModalOpen(false)}
         onSave={(post) => handleSavePost(post, false)}

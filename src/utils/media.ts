@@ -142,3 +142,102 @@ export const getEnabledPlatformIds = (
 ): string[] => {
   return platforms.filter((p) => post.platforms[p.id]?.enabled).map((p) => p.id)
 }
+
+const parseSlotTime = (slot: string): { hours: number; minutes: number } | null => {
+  const match = /^(\d{1,2}):(\d{2})$/.exec(slot.trim())
+  if (!match) return null
+  const hours = Number(match[1])
+  const minutes = Number(match[2])
+  if (hours < 0 || hours > 23 || minutes < 0 || minutes > 59) return null
+  return { hours, minutes }
+}
+
+export const normalizeSlots = (slots: string[]): string[] => {
+  const valid = slots
+    .map((s) => parseSlotTime(s))
+    .filter((t): t is { hours: number; minutes: number } => Boolean(t))
+    .map((t) => `${String(t.hours).padStart(2, '0')}:${String(t.minutes).padStart(2, '0')}`)
+  const unique = Array.from(new Set(valid)).sort()
+  return unique.length > 0 ? unique : ['14:00', '18:00']
+}
+
+const isSlotOccupied = (candidateMs: number, occupiedTimestamps: number[]): boolean => {
+  // Treat a slot as taken if another post sits within 30 minutes of it
+  const thresholdMs = 30 * 60 * 1000
+  return occupiedTimestamps.some((ts) => Math.abs(ts - candidateMs) < thresholdMs)
+}
+
+export const findNextAvailableSlots = (
+  existingPosts: ContentPost[],
+  slots: string[],
+  count = 1,
+  fromDate: Date = new Date()
+): Date[] => {
+  const sortedSlots = normalizeSlots(slots)
+  const occupied = existingPosts
+    .map((p) => new Date(p.scheduledAt).getTime())
+    .filter((ms) => !Number.isNaN(ms))
+
+  const minMs = fromDate.getTime() + 5 * 60 * 1000
+  const results: Date[] = []
+
+  const cursorDay = new Date(fromDate)
+  cursorDay.setHours(0, 0, 0, 0)
+
+  // Search up to 365 days ahead
+  for (let dayOffset = 0; dayOffset < 365 && results.length < count; dayOffset++) {
+    const day = new Date(cursorDay)
+    day.setDate(cursorDay.getDate() + dayOffset)
+
+    for (const slot of sortedSlots) {
+      if (results.length >= count) break
+      const parsed = parseSlotTime(slot)
+      if (!parsed) continue
+
+      const candidate = new Date(day)
+      candidate.setHours(parsed.hours, parsed.minutes, 0, 0)
+      const candidateMs = candidate.getTime()
+
+      if (candidateMs < minMs) continue
+      if (isSlotOccupied(candidateMs, occupied)) continue
+
+      results.push(candidate)
+      occupied.push(candidateMs)
+    }
+  }
+
+  return results
+}
+
+export const findBestSlotOnDate = (
+  targetDate: Date,
+  existingPosts: ContentPost[],
+  slots: string[]
+): Date => {
+  const sortedSlots = normalizeSlots(slots)
+  const occupied = existingPosts
+    .map((p) => new Date(p.scheduledAt).getTime())
+    .filter((ms) => !Number.isNaN(ms))
+
+  const nowMs = Date.now()
+
+  for (const slot of sortedSlots) {
+    const parsed = parseSlotTime(slot)
+    if (!parsed) continue
+    const candidate = new Date(targetDate)
+    candidate.setHours(parsed.hours, parsed.minutes, 0, 0)
+    const candidateMs = candidate.getTime()
+
+    // If clicking today, prefer future slots first
+    if (isSameDay(candidate, new Date()) && candidateMs < nowMs) continue
+    if (!isSlotOccupied(candidateMs, occupied)) {
+      return candidate
+    }
+  }
+
+  // Fallback to first configured slot on that date
+  const fallback = parseSlotTime(sortedSlots[0]) || { hours: 14, minutes: 0 }
+  const result = new Date(targetDate)
+  result.setHours(fallback.hours, fallback.minutes, 0, 0)
+  return result
+}

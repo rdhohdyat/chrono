@@ -57,6 +57,7 @@ export interface FileCheckResult {
 export interface AppSettings {
   rootFolderPath: string
   platforms: PlatformConfig[]
+  autoScheduleSlots: string[]
   reminderMinutesBefore: number
   remindOnTime: boolean
   minimizeToTray: boolean
@@ -90,9 +91,12 @@ export const DEFAULT_PLATFORMS: PlatformConfig[] = [
   }
 ]
 
+export const DEFAULT_AUTO_SCHEDULE_SLOTS: string[] = ['14:00', '18:00']
+
 export const DEFAULT_SETTINGS: AppSettings = {
   rootFolderPath: '',
   platforms: DEFAULT_PLATFORMS,
+  autoScheduleSlots: DEFAULT_AUTO_SCHEDULE_SLOTS,
   reminderMinutesBefore: 15,
   remindOnTime: true,
   minimizeToTray: true,
