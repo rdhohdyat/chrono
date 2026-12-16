@@ -2,14 +2,17 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ContentCalendar } from './components/Calendar/ContentCalendar'
 import { DetailDrawer } from './components/DetailDrawer/DetailDrawer'
 import { PostFormModal } from './components/Modals/PostFormModal'
+import { SettingsModal } from './components/Modals/SettingsModal'
 import { Sidebar } from './components/Sidebar/Sidebar'
 import { ToastContainer, ToastMessage } from './components/ui/Toast'
 import { AppSettings, ContentPost, DEFAULT_SETTINGS, PostStatus, ScannedFolderData } from './types'
-import { formatDateTimeID } from './utils/media'
+import { createPostFromScannedFolder, formatDateTimeID } from './utils/media'
 
 export default function App() {
   const [posts, setPosts] = useState<ContentPost[]>([])
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS)
+  const [inboxItems, setInboxItems] = useState<ScannedFolderData[]>([])
+  const [inboxLoading, setInboxLoading] = useState(false)
   const [loading, setLoading] = useState(true)
 
   // Filters
@@ -20,11 +23,12 @@ export default function App() {
   // Detail Drawer state
   const [selectedPostId, setSelectedPostId] = useState<string | null>(null)
 
-  // Post Form Modal state
+  // Modals state
   const [isPostModalOpen, setIsPostModalOpen] = useState(false)
   const [editingPost, setEditingPost] = useState<ContentPost | null>(null)
   const [initialFolderData, setInitialFolderData] = useState<ScannedFolderData | null>(null)
   const [defaultModalDate, setDefaultModalDate] = useState<Date | null>(null)
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false)
 
   // Toasts
   const [toasts, setToasts] = useState<ToastMessage[]>([])
@@ -41,16 +45,31 @@ export default function App() {
     setToasts((prev) => prev.filter((t) => t.id !== id))
   }, [])
 
+  const refreshInbox = useCallback(async () => {
+    if (!window.api) return
+    setInboxLoading(true)
+    try {
+      const scanned = await window.api.scanInbox()
+      setInboxItems(scanned)
+    } catch (err) {
+      console.error('[App] Failed scanning inbox:', err)
+    } finally {
+      setInboxLoading(false)
+    }
+  }, [])
+
   useEffect(() => {
     const loadInitialData = async (): Promise<void> => {
       try {
         if (window.api) {
-          const [loadedPosts, loadedSettings] = await Promise.all([
+          const [loadedPosts, loadedSettings, loadedInbox] = await Promise.all([
             window.api.getPosts(),
-            window.api.getSettings()
+            window.api.getSettings(),
+            window.api.scanInbox()
           ])
           setPosts(loadedPosts)
           setSettings(loadedSettings)
+          setInboxItems(loadedInbox)
         }
       } catch (err) {
         console.error('[App] Failed loading data:', err)
@@ -61,6 +80,17 @@ export default function App() {
 
     loadInitialData()
   }, [])
+
+  // Auto-refresh Inbox whenever the window regains focus (e.g. after adding a folder in Explorer)
+  useEffect(() => {
+    const onFocus = (): void => {
+      if (settings.rootFolderPath) {
+        refreshInbox()
+      }
+    }
+    window.addEventListener('focus', onFocus)
+    return () => window.removeEventListener('focus', onFocus)
+  }, [settings.rootFolderPath, refreshInbox])
 
   const selectedPost = useMemo(
     () => posts.find((p) => p.id === selectedPostId) || null,
@@ -134,6 +164,9 @@ export default function App() {
     if (!silent) {
       pushToast(isUpdate ? 'Jadwal berhasil diperbarui' : 'Jadwal baru ditambahkan')
     }
+    if (settings.rootFolderPath) {
+      refreshInbox()
+    }
   }
 
   const handleDeletePost = async (postId: string): Promise<void> => {
@@ -145,6 +178,9 @@ export default function App() {
       setSelectedPostId(null)
     }
     pushToast('Jadwal berhasil dihapus', 'info')
+    if (settings.rootFolderPath) {
+      refreshInbox()
+    }
   }
 
   const handleMovePost = async (postId: string, newDate: Date): Promise<void> => {
@@ -162,6 +198,39 @@ export default function App() {
     pushToast(`Jadwal dipindahkan ke ${formatDateTimeID(saved.scheduledAt)}`, 'info')
   }
 
+  const handleDropInboxFolder = async (folderPath: string, dropDate: Date): Promise<void> => {
+    const folder =
+      inboxItems.find((item) => item.folderPath === folderPath) ||
+      (window.api ? await window.api.scanSingleFolder(folderPath) : null)
+
+    if (!folder) return
+
+    const newPost = createPostFromScannedFolder(folder, settings.platforms, dropDate)
+    const saved = window.api ? await window.api.savePost(newPost) : newPost
+
+    setPosts((prev) => [...prev, saved])
+    setInboxItems((prev) => prev.filter((item) => item.folderPath !== folderPath))
+    setSelectedPostId(saved.id)
+    pushToast(`"${saved.title}" dijadwalkan ke ${formatDateTimeID(saved.scheduledAt)}`)
+  }
+
+  const handleSaveSettings = async (nextSettings: AppSettings): Promise<void> => {
+    const saved = window.api ? await window.api.saveSettings(nextSettings) : nextSettings
+    setSettings(saved)
+    pushToast('Pengaturan Chrono disimpan')
+    if (saved.rootFolderPath) {
+      await refreshInbox()
+    } else {
+      setInboxItems([])
+    }
+  }
+
+  const handleTestNotification = async (): Promise<void> => {
+    if (!window.api) return
+    await window.api.testNotification()
+    pushToast('Notifikasi tes dikirim ke Windows', 'info')
+  }
+
   if (loading) {
     return (
       <div className="flex h-screen w-screen items-center justify-center bg-slate-50">
@@ -175,6 +244,9 @@ export default function App() {
       <Sidebar
         posts={posts}
         platforms={settings.platforms}
+        rootFolderPath={settings.rootFolderPath}
+        inboxItems={inboxItems}
+        inboxLoading={inboxLoading}
         statusFilter={statusFilter}
         platformFilter={platformFilter}
         searchQuery={searchQuery}
@@ -184,6 +256,9 @@ export default function App() {
         onCreatePost={() => handleOpenCreateModal()}
         onImportFolder={handleImportSingleFolder}
         onSelectPost={handleSelectPost}
+        onScheduleInboxItem={(folder) => handleOpenCreateModal(undefined, folder)}
+        onRefreshInbox={refreshInbox}
+        onOpenSettings={() => setIsSettingsOpen(true)}
       />
 
       <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
@@ -193,6 +268,7 @@ export default function App() {
           onSelectPost={handleSelectPost}
           onDateClick={(date) => handleOpenCreateModal(date)}
           onMovePost={handleMovePost}
+          onDropInboxFolder={handleDropInboxFolder}
         />
       </main>
 
@@ -216,6 +292,14 @@ export default function App() {
         onClose={() => setIsPostModalOpen(false)}
         onSave={(post) => handleSavePost(post, false)}
         onDelete={handleDeletePost}
+      />
+
+      <SettingsModal
+        isOpen={isSettingsOpen}
+        settings={settings}
+        onClose={() => setIsSettingsOpen(false)}
+        onSave={handleSaveSettings}
+        onTestNotification={handleTestNotification}
       />
 
       <ToastContainer toasts={toasts} onDismiss={dismissToast} />
