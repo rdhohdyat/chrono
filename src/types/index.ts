@@ -65,10 +65,14 @@ export interface FileCheckResult {
   thumbnailExists: boolean
 }
 
+export type AutoSchedulePerDay = 1 | 2
+
 export interface AppSettings {
   rootFolderPath: string
   platforms: PlatformConfig[]
   autoScheduleSlots: string[]
+  autoSchedulePerDay: AutoSchedulePerDay
+  autoScheduleActiveSlots: string[]
   autoScheduleNewFolders: boolean
   autoArchiveOnPosted: boolean
   reminderMinutesBefore: number
@@ -110,6 +114,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   rootFolderPath: '',
   platforms: DEFAULT_PLATFORMS,
   autoScheduleSlots: DEFAULT_AUTO_SCHEDULE_SLOTS,
+  autoSchedulePerDay: 1,
+  autoScheduleActiveSlots: ['14:00'],
   autoScheduleNewFolders: false,
   autoArchiveOnPosted: false,
   reminderMinutesBefore: 15,

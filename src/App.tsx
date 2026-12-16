@@ -8,6 +8,7 @@ import { Sidebar } from './components/Sidebar/Sidebar'
 import { ToastContainer, ToastMessage } from './components/ui/Toast'
 import {
   AppSettings,
+  AutoSchedulePerDay,
   ContentPost,
   DEFAULT_SETTINGS,
   PlatformPostEntry,
@@ -19,7 +20,9 @@ import {
   findNextAvailableSlots,
   formatDateTimeID,
   formatTimeID,
-  isPostFolderArchived
+  isPostFolderArchived,
+  normalizeSlots,
+  resolveEffectiveAutoScheduleSlots
 } from './utils/media'
 
 export default function App() {
@@ -445,8 +448,57 @@ export default function App() {
     pushToast(`"${saved.title}" dijadwalkan ke ${formatDateTimeID(saved.scheduledAt)}`)
   }
 
+  const effectiveAutoSlots = useMemo(
+    () =>
+      resolveEffectiveAutoScheduleSlots(
+        settings.autoScheduleSlots,
+        settings.autoScheduleActiveSlots,
+        settings.autoSchedulePerDay
+      ),
+    [settings.autoScheduleSlots, settings.autoScheduleActiveSlots, settings.autoSchedulePerDay]
+  )
+
+  const handleUpdateAutoScheduleConfig = useCallback(
+    async (patch: {
+      autoSchedulePerDay?: AutoSchedulePerDay
+      autoScheduleActiveSlots?: string[]
+      autoScheduleSlots?: string[]
+    }): Promise<void> => {
+      const nextSlots = normalizeSlots(patch.autoScheduleSlots ?? settings.autoScheduleSlots)
+      const nextPerDay: AutoSchedulePerDay =
+        patch.autoSchedulePerDay ?? settings.autoSchedulePerDay
+      const nextActive = resolveEffectiveAutoScheduleSlots(
+        nextSlots,
+        patch.autoScheduleActiveSlots ?? settings.autoScheduleActiveSlots,
+        nextPerDay
+      )
+      const nextSettings: AppSettings = {
+        ...settings,
+        autoScheduleSlots: nextSlots,
+        autoSchedulePerDay: nextPerDay,
+        autoScheduleActiveSlots: nextActive
+      }
+      setSettings(nextSettings)
+      if (window.api) {
+        try {
+          const saved = await window.api.saveSettings(nextSettings)
+          setSettings(saved)
+        } catch (err) {
+          console.error('[App] Failed saving auto-schedule settings:', err)
+        }
+      }
+    },
+    [settings]
+  )
+
   const handleAutoScheduleInboxItem = async (folder: ScannedFolderData): Promise<void> => {
-    const slot = findNextAvailableSlots(posts, settings.autoScheduleSlots, 1)[0]
+    const slot = findNextAvailableSlots(
+      posts,
+      effectiveAutoSlots,
+      1,
+      new Date(),
+      settings.autoSchedulePerDay
+    )[0]
     if (!slot) {
       pushToast('Tidak ditemukan slot kosong yang tersedia', 'info')
       return
@@ -468,7 +520,13 @@ export default function App() {
       return
     }
 
-    const slots = findNextAvailableSlots(posts, settings.autoScheduleSlots, readyItems.length)
+    const slots = findNextAvailableSlots(
+      posts,
+      effectiveAutoSlots,
+      readyItems.length,
+      new Date(),
+      settings.autoSchedulePerDay
+    )
     if (slots.length === 0) {
       pushToast('Tidak ditemukan slot kosong untuk menjadwalkan Inbox', 'info')
       return
@@ -485,7 +543,9 @@ export default function App() {
     const scheduledFolders = new Set(created.map((p) => p.folderPath))
     setPosts((prev) => [...prev, ...created])
     setInboxItems((prev) => prev.filter((item) => !scheduledFolders.has(item.folderPath)))
-    pushToast(`${created.length} konten di Inbox dijadwalkan otomatis ke slot rutin`)
+    pushToast(
+      `${created.length} konten dijadwalkan (${settings.autoSchedulePerDay} video/hari · ${effectiveAutoSlots.join(' & ')})`
+    )
   }
 
   const handleSaveSettings = async (nextSettings: AppSettings): Promise<void> => {
@@ -565,6 +625,9 @@ export default function App() {
         rootFolderPath={settings.rootFolderPath}
         inboxItems={inboxItems}
         inboxLoading={inboxLoading}
+        autoScheduleSlots={settings.autoScheduleSlots}
+        autoSchedulePerDay={settings.autoSchedulePerDay}
+        autoScheduleActiveSlots={effectiveAutoSlots}
         statusFilter={statusFilter}
         platformFilter={platformFilter}
         searchQuery={searchQuery}
@@ -581,6 +644,7 @@ export default function App() {
         onScheduleInboxItem={(folder) => handleOpenCreateModal(undefined, folder)}
         onAutoScheduleInboxItem={handleAutoScheduleInboxItem}
         onAutoScheduleAllInbox={handleAutoScheduleAllInbox}
+        onChangeAutoSchedule={handleUpdateAutoScheduleConfig}
         onRefreshInbox={refreshInbox}
         onOpenSettings={() => setIsSettingsOpen(true)}
       />
@@ -653,7 +717,7 @@ export default function App() {
           ref={calendarRef}
           posts={filteredPosts}
           platforms={settings.platforms}
-          autoScheduleSlots={settings.autoScheduleSlots}
+          autoScheduleSlots={effectiveAutoSlots}
           onSelectPost={handleSelectPost}
           onDateClick={(date) => handleOpenCreateModal(date)}
           onMovePost={handleMovePost}
@@ -681,6 +745,8 @@ export default function App() {
         defaultDate={defaultModalDate}
         posts={posts}
         autoScheduleSlots={settings.autoScheduleSlots}
+        autoScheduleActiveSlots={effectiveAutoSlots}
+        autoSchedulePerDay={settings.autoSchedulePerDay}
         platforms={settings.platforms}
         onClose={() => setIsPostModalOpen(false)}
         onSave={(post) => handleSavePost(post, false)}

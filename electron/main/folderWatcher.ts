@@ -42,20 +42,62 @@ const parseSlotTime = (slot: string): { hours: number; minutes: number } | null 
   return { hours, minutes }
 }
 
-const findNextFreeSlotMain = (existingPosts: ContentPost[], slots: string[]): Date | null => {
-  const normalized = Array.from(
-    new Set(
-      slots
-        .map(parseSlotTime)
-        .filter((t): t is { hours: number; minutes: number } => Boolean(t))
-        .map((t) => `${String(t.hours).padStart(2, '0')}:${String(t.minutes).padStart(2, '0')}`)
-    )
-  ).sort()
+const toLocalDayKeyMain = (d: Date): string =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 
-  const activeSlots = normalized.length > 0 ? normalized : ['14:00', '18:00']
-  const occupied = existingPosts
-    .map((p) => new Date(p.scheduledAt).getTime())
-    .filter((ms) => !Number.isNaN(ms))
+const resolveActiveSlotsMain = (
+  allSlots: string[],
+  activeSlots: string[] | undefined,
+  perDay: 1 | 2
+): string[] => {
+  const normalize = (list: string[]): string[] =>
+    Array.from(
+      new Set(
+        list
+          .map(parseSlotTime)
+          .filter((t): t is { hours: number; minutes: number } => Boolean(t))
+          .map((t) => `${String(t.hours).padStart(2, '0')}:${String(t.minutes).padStart(2, '0')}`)
+      )
+    ).sort()
+
+  const preset = normalize(allSlots)
+  const fallbackPreset = preset.length > 0 ? preset : ['14:00', '18:00']
+  const active = normalize(activeSlots || [])
+
+  if (perDay === 1) {
+    return [active[0] || fallbackPreset[0] || '14:00']
+  }
+
+  const picked = [...active.slice(0, 2)]
+  for (const candidate of [...fallbackPreset, '14:00', '18:00']) {
+    if (picked.length >= 2) break
+    if (!picked.includes(candidate)) {
+      picked.push(candidate)
+    }
+  }
+  return picked.sort()
+}
+
+const findNextFreeSlotMain = (
+  existingPosts: ContentPost[],
+  allSlots: string[],
+  activeSlots: string[] | undefined,
+  perDay: 1 | 2
+): Date | null => {
+  const effectiveSlots = resolveActiveSlotsMain(allSlots, activeSlots, perDay)
+  const dailyLimit = perDay === 2 ? 2 : 1
+
+  const occupied: number[] = []
+  const countByDay = new Map<string, number>()
+
+  for (const post of existingPosts) {
+    const d = new Date(post.scheduledAt)
+    const ms = d.getTime()
+    if (Number.isNaN(ms)) continue
+    occupied.push(ms)
+    const key = toLocalDayKeyMain(d)
+    countByDay.set(key, (countByDay.get(key) || 0) + 1)
+  }
 
   const now = new Date()
   const minMs = now.getTime() + 5 * 60 * 1000
@@ -67,8 +109,10 @@ const findNextFreeSlotMain = (existingPosts: ContentPost[], slots: string[]): Da
   for (let dayOffset = 0; dayOffset < 365; dayOffset++) {
     const day = new Date(cursor)
     day.setDate(cursor.getDate() + dayOffset)
+    const dayKey = toLocalDayKeyMain(day)
+    if ((countByDay.get(dayKey) || 0) >= dailyLimit) continue
 
-    for (const slot of activeSlots) {
+    for (const slot of effectiveSlots) {
       const parsed = parseSlotTime(slot)
       if (!parsed) continue
       const candidate = new Date(day)
@@ -186,7 +230,12 @@ const evaluateRootFolder = (): void => {
         continue
       }
 
-      const slot = findNextFreeSlotMain(workingPosts, settings.autoScheduleSlots)
+      const slot = findNextFreeSlotMain(
+        workingPosts,
+        settings.autoScheduleSlots,
+        settings.autoScheduleActiveSlots,
+        settings.autoSchedulePerDay
+      )
       if (!slot) continue
 
       const newPost = buildPostFromScannedFolderMain(folder, settings.platforms, slot)

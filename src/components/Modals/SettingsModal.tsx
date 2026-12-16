@@ -1,8 +1,13 @@
-import { ClipboardCheck, Clock, Copy, Plus, Send, Trash2, X } from 'lucide-react'
+import { Check, ClipboardCheck, Clock, Copy, Plus, Send, Trash2, X } from 'lucide-react'
 import React, { useEffect, useRef, useState } from 'react'
 import { useFocusTrap } from '../../hooks/useFocusTrap'
-import { AppSettings, PlatformConfig } from '../../types'
-import { buildAiFolderSpecPrompt, normalizeSlots } from '../../utils/media'
+import { AppSettings, AutoSchedulePerDay, PlatformConfig } from '../../types'
+import {
+  buildAiFolderSpecPrompt,
+  getSlotPeriodHint,
+  normalizeSlots,
+  resolveEffectiveAutoScheduleSlots
+} from '../../utils/media'
 
 interface SettingsModalProps {
   isOpen: boolean
@@ -56,10 +61,19 @@ export function SettingsModal({
 
   useEffect(() => {
     if (!isOpen) return
+    const normalizedPresets = normalizeSlots(settings.autoScheduleSlots || ['14:00', '18:00'])
+    const perDay: AutoSchedulePerDay = settings.autoSchedulePerDay === 2 ? 2 : 1
+    const activeSlots = resolveEffectiveAutoScheduleSlots(
+      normalizedPresets,
+      settings.autoScheduleActiveSlots,
+      perDay
+    )
     setDraft({
       ...settings,
       platforms: settings.platforms.map((p) => ({ ...p })),
-      autoScheduleSlots: normalizeSlots(settings.autoScheduleSlots || ['14:00', '18:00'])
+      autoScheduleSlots: normalizedPresets,
+      autoSchedulePerDay: perDay,
+      autoScheduleActiveSlots: activeSlots
     })
     setNewPlatformName('')
     setNewCaptionFile('')
@@ -151,6 +165,49 @@ export function SettingsModal({
     }))
   }
 
+  const handleChangePerDay = (perDay: AutoSchedulePerDay): void => {
+    setDraft((prev) => {
+      const nextActive = resolveEffectiveAutoScheduleSlots(
+        prev.autoScheduleSlots,
+        prev.autoScheduleActiveSlots,
+        perDay
+      )
+      const nextSlots = normalizeSlots([...prev.autoScheduleSlots, ...nextActive])
+      return {
+        ...prev,
+        autoSchedulePerDay: perDay,
+        autoScheduleSlots: nextSlots,
+        autoScheduleActiveSlots: nextActive
+      }
+    })
+    setSlotError('')
+  }
+
+  const handleSelectActiveSlot = (slot: string): void => {
+    setDraft((prev) => {
+      if (prev.autoSchedulePerDay === 1) {
+        return {
+          ...prev,
+          autoScheduleActiveSlots: [slot]
+        }
+      }
+      const current = resolveEffectiveAutoScheduleSlots(
+        prev.autoScheduleSlots,
+        prev.autoScheduleActiveSlots,
+        2
+      )
+      if (current.includes(slot)) {
+        return prev
+      }
+      const nextActive = [current[current.length - 1], slot].sort()
+      return {
+        ...prev,
+        autoScheduleActiveSlots: nextActive
+      }
+    })
+    setSlotError('')
+  }
+
   const handleAddSlot = (): void => {
     if (!newSlotTime) {
       setSlotError('Pilih jam terlebih dahulu.')
@@ -160,22 +217,50 @@ export function SettingsModal({
       setSlotError(`Slot jam ${newSlotTime} sudah ada.`)
       return
     }
-    setDraft((prev) => ({
-      ...prev,
-      autoScheduleSlots: normalizeSlots([...prev.autoScheduleSlots, newSlotTime])
-    }))
+    setDraft((prev) => {
+      const nextSlots = normalizeSlots([...prev.autoScheduleSlots, newSlotTime])
+      const nextActive =
+        prev.autoSchedulePerDay === 1
+          ? [newSlotTime]
+          : [prev.autoScheduleActiveSlots[prev.autoScheduleActiveSlots.length - 1] || nextSlots[0], newSlotTime]
+              .filter((v, i, arr) => arr.indexOf(v) === i)
+              .sort()
+      return {
+        ...prev,
+        autoScheduleSlots: nextSlots,
+        autoScheduleActiveSlots: resolveEffectiveAutoScheduleSlots(
+          nextSlots,
+          nextActive,
+          prev.autoSchedulePerDay
+        )
+      }
+    })
     setSlotError('')
   }
 
   const handleRemoveSlot = (slot: string): void => {
-    if (draft.autoScheduleSlots.length <= 1) {
-      setSlotError('Minimal harus ada 1 slot jam jadwal otomatis.')
+    const minRequired = draft.autoSchedulePerDay === 2 ? 2 : 1
+    if (draft.autoScheduleSlots.length <= minRequired) {
+      setSlotError(
+        draft.autoSchedulePerDay === 2
+          ? 'Mode 2 video/hari membutuhkan minimal 2 slot jam.'
+          : 'Minimal harus ada 1 slot jam jadwal otomatis.'
+      )
       return
     }
-    setDraft((prev) => ({
-      ...prev,
-      autoScheduleSlots: prev.autoScheduleSlots.filter((s) => s !== slot)
-    }))
+    setDraft((prev) => {
+      const nextSlots = prev.autoScheduleSlots.filter((s) => s !== slot)
+      const remainingActive = prev.autoScheduleActiveSlots.filter((s) => s !== slot)
+      return {
+        ...prev,
+        autoScheduleSlots: nextSlots,
+        autoScheduleActiveSlots: resolveEffectiveAutoScheduleSlots(
+          nextSlots,
+          remainingActive,
+          prev.autoSchedulePerDay
+        )
+      }
+    })
     setSlotError('')
   }
 
@@ -346,31 +431,119 @@ export function SettingsModal({
           {/* 2. Auto-Schedule Time Slots */}
           <section className="py-5" aria-labelledby="settings-slots-heading">
             <h3 id="settings-slots-heading" className="text-xs font-bold tracking-wide text-ink">
-              Slot Jam Jadwal Otomatis
+              Frekuensi &amp; Slot Jam Jadwal Otomatis
             </h3>
             <p className="mt-1 text-xs leading-relaxed text-ink-secondary">
-              Chrono akan otomatis mengisi slot kosong terdekat sesuai jam rutin postingmu di bawah
-              ini (berlaku untuk tombol Auto di Inbox, Form Jadwal, dan drag ke kalender).
+              Pilih mau post 1 video/hari atau 2 video/hari serta jam tayangnya. Berlaku untuk
+              tombol Auto di Inbox, auto-schedule folder baru, Form Jadwal, dan drag ke kalender.
             </p>
 
-            <div className="mt-3 flex flex-wrap items-center gap-2">
-              {draft.autoScheduleSlots.map((slot) => (
-                <div
-                  key={slot}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-control bg-paper px-2.5 py-1.5 font-mono text-xs font-bold text-ink"
+            {/* Posts per day selector */}
+            <div className="mt-3">
+              <p className="mb-1.5 text-[11px] font-semibold text-ink-secondary">
+                Target Post Harian
+              </p>
+              <div
+                className="grid max-w-sm grid-cols-2 gap-2"
+                role="group"
+                aria-label="Frekuensi auto-schedule per hari"
+              >
+                <button
+                  type="button"
+                  aria-pressed={draft.autoSchedulePerDay === 1}
+                  onClick={() => handleChangePerDay(1)}
+                  className={`rounded-md border px-3 py-2 text-left transition ${
+                    draft.autoSchedulePerDay === 1
+                      ? 'border-ink bg-ink text-white'
+                      : 'border-control bg-ivory text-ink hover:bg-linen'
+                  }`}
                 >
-                  <Clock className="h-3.5 w-3.5 text-vermilion-text" aria-hidden="true" />
-                  <span>{slot}</span>
-                  <button
-                    type="button"
-                    onClick={() => handleRemoveSlot(slot)}
-                    aria-label={`Hapus slot jam ${slot}`}
-                    className="ml-0.5 rounded p-0.5 text-ink-secondary transition hover:bg-linen hover:text-[#991B1B]"
+                  <div className="text-xs font-bold">1 Video / Hari</div>
+                  <div
+                    className={`mt-0.5 text-[11px] ${
+                      draft.autoSchedulePerDay === 1 ? 'text-white/80' : 'text-ink-secondary'
+                    }`}
                   >
-                    <X className="h-3 w-3" aria-hidden="true" />
-                  </button>
-                </div>
-              ))}
+                    1 post di jam pilihan
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={draft.autoSchedulePerDay === 2}
+                  onClick={() => handleChangePerDay(2)}
+                  className={`rounded-md border px-3 py-2 text-left transition ${
+                    draft.autoSchedulePerDay === 2
+                      ? 'border-ink bg-ink text-white'
+                      : 'border-control bg-ivory text-ink hover:bg-linen'
+                  }`}
+                >
+                  <div className="text-xs font-bold">2 Video / Hari</div>
+                  <div
+                    className={`mt-0.5 text-[11px] ${
+                      draft.autoSchedulePerDay === 2 ? 'text-white/80' : 'text-ink-secondary'
+                    }`}
+                  >
+                    2 slot jam berbeda per hari
+                  </div>
+                </button>
+              </div>
+            </div>
+
+            {/* Preset & Active Slots */}
+            <div className="mt-4">
+              <div className="mb-1.5 flex items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold text-ink-secondary">
+                  {draft.autoSchedulePerDay === 1
+                    ? 'Pilih 1 jam aktif untuk auto-schedule'
+                    : 'Pilih 2 jam aktif untuk auto-schedule'}
+                </span>
+                <span className="font-mono text-[11px] font-semibold text-vermilion-text">
+                  Aktif: {draft.autoScheduleActiveSlots.join(' & ')}
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {draft.autoScheduleSlots.map((slot) => {
+                  const isActive = draft.autoScheduleActiveSlots.includes(slot)
+                  const period = getSlotPeriodHint(slot)
+                  return (
+                    <div
+                      key={slot}
+                      className={`inline-flex items-center rounded-md border transition ${
+                        isActive
+                          ? 'border-vermilion bg-vermilion-soft text-vermilion-text'
+                          : 'border-control bg-paper text-ink'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        aria-pressed={isActive}
+                        onClick={() => handleSelectActiveSlot(slot)}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 font-mono text-xs font-bold"
+                      >
+                        {isActive ? (
+                          <Check className="h-3.5 w-3.5 text-vermilion-text" aria-hidden="true" />
+                        ) : (
+                          <Clock className="h-3.5 w-3.5 text-ink-secondary" aria-hidden="true" />
+                        )}
+                        <span>{slot}</span>
+                        {period && (
+                          <span className="font-sans text-[10.5px] font-medium opacity-80">
+                            {period}
+                          </span>
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveSlot(slot)}
+                        aria-label={`Hapus slot jam ${slot}`}
+                        className="mr-1 rounded p-0.5 text-ink-secondary transition hover:bg-linen hover:text-[#991B1B]"
+                      >
+                        <X className="h-3 w-3" aria-hidden="true" />
+                      </button>
+                    </div>
+                  )
+                })}
+              </div>
             </div>
 
             <div className="mt-3 flex flex-wrap items-end gap-2">
@@ -379,7 +552,7 @@ export function SettingsModal({
                   htmlFor="new-auto-slot-time"
                   className="mb-1 block text-[11px] font-semibold text-ink-secondary"
                 >
-                  Tambah jam rutin
+                  Tambah jam custom
                 </label>
                 <input
                   id="new-auto-slot-time"
@@ -398,7 +571,7 @@ export function SettingsModal({
                 className="inline-flex items-center gap-1 rounded-md bg-ink px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-ink-secondary"
               >
                 <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Tambah Slot</span>
+                <span>Tambah &amp; Pilih</span>
               </button>
             </div>
 

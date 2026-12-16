@@ -105,11 +105,28 @@ export const deletePostById = (id: string): boolean => {
 export const getSettings = (): AppSettings => {
   const filePath = getSettingsFilePath()
   if (!fs.existsSync(filePath)) {
-    return { ...DEFAULT_SETTINGS, platforms: [...DEFAULT_SETTINGS.platforms] }
+    return {
+      ...DEFAULT_SETTINGS,
+      platforms: [...DEFAULT_SETTINGS.platforms],
+      autoScheduleSlots: [...DEFAULT_SETTINGS.autoScheduleSlots],
+      autoScheduleActiveSlots: [...DEFAULT_SETTINGS.autoScheduleActiveSlots]
+    }
   }
   try {
     const raw = fs.readFileSync(filePath, 'utf-8')
     const parsed = JSON.parse(raw) as Partial<AppSettings>
+    const slots =
+      Array.isArray(parsed.autoScheduleSlots) && parsed.autoScheduleSlots.length > 0
+        ? parsed.autoScheduleSlots
+        : [...DEFAULT_SETTINGS.autoScheduleSlots]
+    const perDay: 1 | 2 = parsed.autoSchedulePerDay === 2 ? 2 : 1
+    const activeSlots =
+      Array.isArray(parsed.autoScheduleActiveSlots) && parsed.autoScheduleActiveSlots.length > 0
+        ? parsed.autoScheduleActiveSlots
+        : perDay === 2
+          ? slots.slice(0, 2)
+          : [slots[0] || '14:00']
+
     return {
       ...DEFAULT_SETTINGS,
       ...parsed,
@@ -117,14 +134,18 @@ export const getSettings = (): AppSettings => {
         Array.isArray(parsed.platforms) && parsed.platforms.length > 0
           ? parsed.platforms
           : [...DEFAULT_SETTINGS.platforms],
-      autoScheduleSlots:
-        Array.isArray(parsed.autoScheduleSlots) && parsed.autoScheduleSlots.length > 0
-          ? parsed.autoScheduleSlots
-          : [...DEFAULT_SETTINGS.autoScheduleSlots]
+      autoScheduleSlots: slots,
+      autoSchedulePerDay: perDay,
+      autoScheduleActiveSlots: activeSlots
     }
   } catch (err) {
     console.error('[store] Failed to read settings.json:', err)
-    return { ...DEFAULT_SETTINGS, platforms: [...DEFAULT_SETTINGS.platforms] }
+    return {
+      ...DEFAULT_SETTINGS,
+      platforms: [...DEFAULT_SETTINGS.platforms],
+      autoScheduleSlots: [...DEFAULT_SETTINGS.autoScheduleSlots],
+      autoScheduleActiveSlots: [...DEFAULT_SETTINGS.autoScheduleActiveSlots]
+    }
   }
 }
 

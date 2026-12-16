@@ -11,6 +11,7 @@ import {
 import React, { useEffect, useRef, useState } from 'react'
 import { useFocusTrap } from '../../hooks/useFocusTrap'
 import {
+  AutoSchedulePerDay,
   ContentPost,
   DetectedPlatformCaption,
   PlatformConfig,
@@ -33,6 +34,8 @@ interface PostFormModalProps {
   defaultDate?: Date | null
   posts: ContentPost[]
   autoScheduleSlots: string[]
+  autoScheduleActiveSlots: string[]
+  autoSchedulePerDay: AutoSchedulePerDay
   platforms: PlatformConfig[]
   onClose: () => void
   onSave: (post: ContentPost) => Promise<void>
@@ -64,6 +67,8 @@ export function PostFormModal({
   defaultDate,
   posts,
   autoScheduleSlots,
+  autoScheduleActiveSlots,
+  autoSchedulePerDay,
   platforms,
   onClose,
   onSave,
@@ -154,7 +159,13 @@ export function PostFormModal({
       }
       setSelectedPlatforms(map)
     } else {
-      const nextAutoSlot = findNextAvailableSlots(posts, autoScheduleSlots, 1)[0]
+      const nextAutoSlot = findNextAvailableSlots(
+        posts,
+        autoScheduleActiveSlots,
+        1,
+        new Date(),
+        autoSchedulePerDay
+      )[0]
       const initialDate = defaultDate ? new Date(defaultDate) : nextAutoSlot || new Date()
 
       setTitle('')
@@ -179,7 +190,16 @@ export function PostFormModal({
     if (isOpen) {
       // Dependencies kept focused on modal open context
     }
-  }, [isOpen, editingPost, initialFolderData, defaultDate, platforms, posts, autoScheduleSlots])
+  }, [
+    isOpen,
+    editingPost,
+    initialFolderData,
+    defaultDate,
+    platforms,
+    posts,
+    autoScheduleActiveSlots,
+    autoSchedulePerDay
+  ])
 
   if (!isOpen) return null
 
@@ -279,11 +299,17 @@ export function PostFormModal({
     }
   }
 
-  const normalizedSlots = normalizeSlots(autoScheduleSlots)
+  const normalizedSlots = normalizeSlots([...autoScheduleSlots, ...autoScheduleActiveSlots])
 
   const handleApplyNextAutoSlot = (): void => {
     const otherPosts = editingPost ? posts.filter((p) => p.id !== editingPost.id) : posts
-    const slot = findNextAvailableSlots(otherPosts, normalizedSlots, 1)[0]
+    const slot = findNextAvailableSlots(
+      otherPosts,
+      autoScheduleActiveSlots,
+      1,
+      new Date(),
+      autoSchedulePerDay
+    )[0]
     if (slot) {
       setScheduledAtInput(toDateTimeLocalValue(slot))
     }
