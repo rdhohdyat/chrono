@@ -5,10 +5,10 @@ import interactionPlugin, { DateClickArg } from '@fullcalendar/interaction'
 import listPlugin from '@fullcalendar/list'
 import FullCalendar from '@fullcalendar/react'
 import timeGridPlugin from '@fullcalendar/timegrid'
-import { Check } from 'lucide-react'
+import { Check, Film } from 'lucide-react'
 import { useMemo } from 'react'
 import { ContentPost, PlatformConfig } from '../../types'
-import { formatTimeID, getStatusMeta } from '../../utils/media'
+import { formatTimeID, getStatusMeta, toMediaUrl } from '../../utils/media'
 
 interface ContentCalendarProps {
   posts: ContentPost[]
@@ -46,7 +46,6 @@ export function ContentCalendar({
 
   const handleDateClick = (arg: DateClickArg): void => {
     const clicked = new Date(arg.date)
-    // In Month view, dateClick has 00:00 time — default to a sensible posting hour (18:00)
     if (arg.allDay) {
       clicked.setHours(18, 0, 0, 0)
     }
@@ -61,7 +60,6 @@ export function ContentCalendar({
       return
     }
 
-    // Preserve original hour/minute when dragging between days in Month view
     const updatedDate = new Date(nextStart)
     if (arg.view.type === 'dayGridMonth') {
       const original = new Date(post.scheduledAt)
@@ -77,15 +75,24 @@ export function ContentCalendar({
     const statusMeta = getStatusMeta(post.status)
     const enabledPlatforms = platforms.filter((p) => post.platforms[p.id]?.enabled)
     const isListView = eventInfo.view.type.startsWith('list')
+    const thumbUrl = post.thumbnailPath ? toMediaUrl(post.thumbnailPath) : ''
 
     if (isListView) {
       return (
         <div className="flex items-center justify-between gap-3 py-1">
           <div className="flex min-w-0 items-center gap-2.5">
-            <span
-              className="h-2.5 w-2.5 shrink-0 rounded-full"
-              style={{ backgroundColor: statusMeta.dot }}
-            />
+            {thumbUrl ? (
+              <img
+                src={thumbUrl}
+                alt=""
+                className="h-7 w-7 shrink-0 rounded-md border border-slate-200 object-cover"
+              />
+            ) : (
+              <span
+                className="h-2.5 w-2.5 shrink-0 rounded-full"
+                style={{ backgroundColor: statusMeta.dot }}
+              />
+            )}
             <span className="truncate font-semibold text-slate-800">{post.title}</span>
           </div>
           <div className="flex shrink-0 items-center gap-2">
@@ -119,34 +126,44 @@ export function ContentCalendar({
 
     return (
       <div
-        className={`group flex w-full flex-col gap-1 overflow-hidden rounded-lg border px-2 py-1.5 shadow-soft transition hover:shadow-sm ${statusMeta.bg} ${statusMeta.border}`}
+        className={`group flex w-full items-center gap-1.5 overflow-hidden rounded-lg border px-1.5 py-1 shadow-soft transition hover:shadow-sm ${statusMeta.bg} ${statusMeta.border}`}
         style={{ borderLeftWidth: '3px', borderLeftColor: statusMeta.dot }}
       >
-        <div className="flex items-center justify-between gap-1.5">
-          <span className={`text-[10.5px] font-bold tabular-nums ${statusMeta.text}`}>
-            {formatTimeID(post.scheduledAt)}
-          </span>
-          {enabledPlatforms.length > 0 && (
-            <div className="flex items-center gap-1">
-              {enabledPlatforms.map((platform) => {
-                const isPosted = post.platforms[platform.id]?.posted
-                return (
-                  <span
-                    key={platform.id}
-                    title={`${platform.name}${isPosted ? ' (Posted)' : ''}`}
-                    className="h-2 w-2 rounded-full ring-1 ring-white"
-                    style={{
-                      backgroundColor: platform.color,
-                      opacity: isPosted ? 0.45 : 1
-                    }}
-                  />
-                )
-              })}
-            </div>
-          )}
-        </div>
-        <div className="truncate text-[11.5px] font-semibold leading-snug text-slate-800">
-          {post.title}
+        {thumbUrl && (
+          <img
+            src={thumbUrl}
+            alt=""
+            className="h-7 w-7 shrink-0 rounded border border-white/80 object-cover"
+          />
+        )}
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center justify-between gap-1">
+            <span className={`inline-flex items-center gap-1 text-[10.5px] font-bold tabular-nums ${statusMeta.text}`}>
+              {formatTimeID(post.scheduledAt)}
+              {!thumbUrl && post.videoPath && <Film className="h-2.5 w-2.5 opacity-70" />}
+            </span>
+            {enabledPlatforms.length > 0 && (
+              <div className="flex items-center gap-1">
+                {enabledPlatforms.map((platform) => {
+                  const isPosted = post.platforms[platform.id]?.posted
+                  return (
+                    <span
+                      key={platform.id}
+                      title={`${platform.name}${isPosted ? ' (Posted)' : ''}`}
+                      className="h-2 w-2 rounded-full ring-1 ring-white"
+                      style={{
+                        backgroundColor: platform.color,
+                        opacity: isPosted ? 0.35 : 1
+                      }}
+                    />
+                  )
+                })}
+              </div>
+            )}
+          </div>
+          <div className="truncate text-[11.5px] font-semibold leading-snug text-slate-800">
+            {post.title}
+          </div>
         </div>
       </div>
     )

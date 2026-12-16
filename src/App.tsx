@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ContentCalendar } from './components/Calendar/ContentCalendar'
+import { DetailDrawer } from './components/DetailDrawer/DetailDrawer'
 import { PostFormModal } from './components/Modals/PostFormModal'
 import { Sidebar } from './components/Sidebar/Sidebar'
 import { ToastContainer, ToastMessage } from './components/ui/Toast'
-import { AppSettings, ContentPost, DEFAULT_SETTINGS, PostStatus } from './types'
+import { AppSettings, ContentPost, DEFAULT_SETTINGS, PostStatus, ScannedFolderData } from './types'
 import { formatDateTimeID } from './utils/media'
 
 export default function App() {
@@ -16,9 +17,13 @@ export default function App() {
   const [platformFilter, setPlatformFilter] = useState<string>('all')
   const [searchQuery, setSearchQuery] = useState('')
 
-  // Modal state
+  // Detail Drawer state
+  const [selectedPostId, setSelectedPostId] = useState<string | null>(null)
+
+  // Post Form Modal state
   const [isPostModalOpen, setIsPostModalOpen] = useState(false)
   const [editingPost, setEditingPost] = useState<ContentPost | null>(null)
+  const [initialFolderData, setInitialFolderData] = useState<ScannedFolderData | null>(null)
   const [defaultModalDate, setDefaultModalDate] = useState<Date | null>(null)
 
   // Toasts
@@ -57,6 +62,11 @@ export default function App() {
     loadInitialData()
   }, [])
 
+  const selectedPost = useMemo(
+    () => posts.find((p) => p.id === selectedPostId) || null,
+    [posts, selectedPostId]
+  )
+
   const filteredPosts = useMemo(() => {
     const query = searchQuery.trim().toLowerCase()
     return posts.filter((post) => {
@@ -75,19 +85,41 @@ export default function App() {
     })
   }, [posts, statusFilter, platformFilter, searchQuery])
 
-  const handleOpenCreateModal = (date?: Date): void => {
+  const handleOpenCreateModal = (date?: Date, folderData?: ScannedFolderData): void => {
     setEditingPost(null)
+    setInitialFolderData(folderData || null)
     setDefaultModalDate(date || null)
     setIsPostModalOpen(true)
   }
 
+  const handleImportSingleFolder = async (): Promise<void> => {
+    if (!window.api) return
+    const picked = await window.api.pickFolder()
+    if (!picked) return
+    const scanned = await window.api.scanSingleFolder(picked)
+    if (!scanned) {
+      pushToast('Folder tidak bisa dibaca', 'info')
+      return
+    }
+    handleOpenCreateModal(undefined, scanned)
+  }
+
   const handleOpenEditModal = (post: ContentPost): void => {
     setEditingPost(post)
+    setInitialFolderData(null)
     setDefaultModalDate(null)
     setIsPostModalOpen(true)
   }
 
-  const handleSavePost = async (post: ContentPost): Promise<void> => {
+  const handleSelectPost = (post: ContentPost): void => {
+    setSelectedPostId(post.id)
+  }
+
+  const handlePostSynced = useCallback((syncedPost: ContentPost) => {
+    setPosts((prev) => prev.map((p) => (p.id === syncedPost.id ? syncedPost : p)))
+  }, [])
+
+  const handleSavePost = async (post: ContentPost, silent = false): Promise<void> => {
     const isUpdate = posts.some((p) => p.id === post.id)
     const saved = window.api ? await window.api.savePost(post) : post
 
@@ -99,7 +131,9 @@ export default function App() {
       return [...prev, saved]
     })
 
-    pushToast(isUpdate ? 'Jadwal berhasil diperbarui' : 'Jadwal baru ditambahkan')
+    if (!silent) {
+      pushToast(isUpdate ? 'Jadwal berhasil diperbarui' : 'Jadwal baru ditambahkan')
+    }
   }
 
   const handleDeletePost = async (postId: string): Promise<void> => {
@@ -107,6 +141,9 @@ export default function App() {
       await window.api.deletePost(postId)
     }
     setPosts((prev) => prev.filter((p) => p.id !== postId))
+    if (selectedPostId === postId) {
+      setSelectedPostId(null)
+    }
     pushToast('Jadwal berhasil dihapus', 'info')
   }
 
@@ -145,26 +182,39 @@ export default function App() {
         onPlatformFilterChange={setPlatformFilter}
         onSearchQueryChange={setSearchQuery}
         onCreatePost={() => handleOpenCreateModal()}
-        onSelectPost={handleOpenEditModal}
+        onImportFolder={handleImportSingleFolder}
+        onSelectPost={handleSelectPost}
       />
 
       <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
         <ContentCalendar
           posts={filteredPosts}
           platforms={settings.platforms}
-          onSelectPost={handleOpenEditModal}
+          onSelectPost={handleSelectPost}
           onDateClick={(date) => handleOpenCreateModal(date)}
           onMovePost={handleMovePost}
         />
       </main>
 
+      <DetailDrawer
+        post={selectedPost}
+        platforms={settings.platforms}
+        onClose={() => setSelectedPostId(null)}
+        onEdit={handleOpenEditModal}
+        onUpdatePost={handleSavePost}
+        onDeletePost={handleDeletePost}
+        onPostSynced={handlePostSynced}
+        onToast={pushToast}
+      />
+
       <PostFormModal
         isOpen={isPostModalOpen}
         editingPost={editingPost}
+        initialFolderData={initialFolderData}
         defaultDate={defaultModalDate}
         platforms={settings.platforms}
         onClose={() => setIsPostModalOpen(false)}
-        onSave={handleSavePost}
+        onSave={(post) => handleSavePost(post, false)}
         onDelete={handleDeletePost}
       />
 
