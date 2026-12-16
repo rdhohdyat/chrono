@@ -1,5 +1,6 @@
 import {
   AlertTriangle,
+  Archive,
   Bell,
   CalendarClock,
   Camera,
@@ -26,7 +27,9 @@ import {
   countHashtags,
   formatDateTimeID,
   getFileName,
+  getPostQaWarnings,
   getStatusMeta,
+  isPostFolderArchived,
   toMediaUrl
 } from '../../utils/media'
 
@@ -36,6 +39,7 @@ interface DetailDrawerProps {
   onClose: () => void
   onEdit: (post: ContentPost) => void
   onDuplicate: (post: ContentPost) => Promise<void>
+  onArchiveFolder: (postId: string) => Promise<void>
   onUpdatePost: (post: ContentPost, silent?: boolean) => Promise<void>
   onDeletePost: (postId: string) => Promise<void>
   onPostSynced: (post: ContentPost) => void
@@ -57,6 +61,7 @@ export function DetailDrawer({
   onClose,
   onEdit,
   onDuplicate,
+  onArchiveFolder,
   onUpdatePost,
   onDeletePost,
   onPostSynced,
@@ -67,6 +72,7 @@ export function DetailDrawer({
   const [syncState, setSyncState] = useState<'idle' | 'saving' | 'saved'>('idle')
   const [copied, setCopied] = useState(false)
   const [capturingFrame, setCapturingFrame] = useState(false)
+  const [archiving, setArchiving] = useState(false)
   const [showCopyFromMenu, setShowCopyFromMenu] = useState(false)
   const [showAddPlatformMenu, setShowAddPlatformMenu] = useState(false)
   const [showThumbnailLightbox, setShowThumbnailLightbox] = useState(false)
@@ -522,6 +528,21 @@ export function DetailDrawer({
     (Boolean(post.videoPath) && !fileStatus.videoExists) ||
     (Boolean(post.thumbnailPath) && !fileStatus.thumbnailExists)
 
+  const qaWarnings = post.status !== 'posted' ? getPostQaWarnings(post, platforms) : []
+  const alreadyArchived = isPostFolderArchived(post.folderPath)
+  const canArchiveFolder =
+    post.status === 'posted' && Boolean(post.folderPath) && fileStatus.folderExists && !alreadyArchived
+
+  const handleArchiveClick = async (): Promise<void> => {
+    setArchiving(true)
+    try {
+      await onArchiveFolder(post.id)
+      setMediaCacheKey(Date.now())
+    } finally {
+      setArchiving(false)
+    }
+  }
+
   const otherPlatformsWithCaption = enabledPlatforms.filter(
     (p) => p.id !== activePlatform?.id && Boolean(post.platforms[p.id]?.caption?.trim())
   )
@@ -616,16 +637,35 @@ export function DetailDrawer({
             })}
           </div>
 
-          {(post.folderPath || post.videoPath || post.thumbnailPath) && (
-            <button
-              type="button"
-              onClick={handleOpenExplorer}
-              className="inline-flex items-center gap-1.5 rounded-md border border-control bg-ivory px-2.5 py-1.5 text-xs font-semibold text-ink transition hover:bg-linen"
-            >
-              <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Buka di Explorer</span>
-            </button>
-          )}
+          <div className="flex items-center gap-2">
+            {alreadyArchived && (
+              <span className="inline-flex items-center gap-1 rounded border border-[#9AD0AC] bg-[#EAF7EE] px-2 py-1 text-[11px] font-semibold text-[#166534]">
+                <Archive className="h-3 w-3" aria-hidden="true" />
+                <span>Diarsipkan di _posted</span>
+              </span>
+            )}
+            {canArchiveFolder && (
+              <button
+                type="button"
+                disabled={archiving}
+                onClick={handleArchiveClick}
+                className="inline-flex items-center gap-1.5 rounded-md border border-control bg-ivory px-2.5 py-1.5 text-xs font-semibold text-ink transition hover:bg-linen disabled:opacity-50"
+              >
+                <Archive className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{archiving ? 'Mengarsipkan...' : 'Arsipkan ke _posted'}</span>
+              </button>
+            )}
+            {(post.folderPath || post.videoPath || post.thumbnailPath) && (
+              <button
+                type="button"
+                onClick={handleOpenExplorer}
+                className="inline-flex items-center gap-1.5 rounded-md border border-control bg-ivory px-2.5 py-1.5 text-xs font-semibold text-ink transition hover:bg-linen"
+              >
+                <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Buka di Explorer</span>
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Scrollable Body: 2 Columns on Desktop (Media Left, Captions Right) */}
@@ -672,6 +712,21 @@ export function DetailDrawer({
                       </button>
                     )}
                   </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {!hasMissingFiles && qaWarnings.length > 0 && (
+            <div
+              role="status"
+              className="mb-5 rounded-md border border-[#E2C86B] bg-[#FEF9C3] px-3.5 py-2.5 text-xs text-[#854D0E]"
+            >
+              <div className="flex items-start gap-2">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                <div>
+                  <span className="font-bold">Cek kelengkapan sebelum tayang: </span>
+                  <span>{qaWarnings.join(', ')}.</span>
                 </div>
               </div>
             </div>

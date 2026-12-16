@@ -29,9 +29,16 @@ export interface ContentPost {
   reminderEnabled: boolean
   remindedBefore?: boolean
   remindedOnTime?: boolean
+  archivedAt?: string
   notes?: string
   createdAt: string
   updatedAt: string
+}
+
+export interface FolderMetaJson {
+  title?: string
+  notes?: string
+  platforms?: string[]
 }
 
 export interface DetectedPlatformCaption {
@@ -43,8 +50,12 @@ export interface ScannedFolderData {
   folderPath: string
   folderName: string
   videoPath?: string
+  videoSizeBytes?: number
   thumbnailPath?: string
   detectedCaptions: Record<string, DetectedPlatformCaption>
+  meta?: FolderMetaJson
+  isRendering?: boolean
+  qaWarnings: string[]
   updatedAtMs: number
 }
 
@@ -58,6 +69,8 @@ export interface AppSettings {
   rootFolderPath: string
   platforms: PlatformConfig[]
   autoScheduleSlots: string[]
+  autoScheduleNewFolders: boolean
+  autoArchiveOnPosted: boolean
   reminderMinutesBefore: number
   remindOnTime: boolean
   minimizeToTray: boolean
@@ -97,6 +110,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   rootFolderPath: '',
   platforms: DEFAULT_PLATFORMS,
   autoScheduleSlots: DEFAULT_AUTO_SCHEDULE_SLOTS,
+  autoScheduleNewFolders: false,
+  autoArchiveOnPosted: false,
   reminderMinutesBefore: 15,
   remindOnTime: true,
   minimizeToTray: true,

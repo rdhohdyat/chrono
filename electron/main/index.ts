@@ -1,5 +1,6 @@
 import { BrowserWindow, app } from 'electron'
 import path from 'path'
+import { startRootFolderWatcher, stopRootFolderWatcher } from './folderWatcher'
 import { applyAutoStartSetting, registerIpcHandlers } from './ipc'
 import { registerMediaScheme, setupMediaProtocolHandler } from './mediaProtocol'
 import { startReminderEngine, stopReminderEngine } from './reminderEngine'
@@ -145,6 +146,20 @@ if (!gotSingleInstanceLock) {
 
     createWindow()
     startReminderEngine(openPostFromNotification, () => refreshSystemTrayMenu())
+    startRootFolderWatcher({
+      onInboxChanged: () => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('inbox:updated')
+        }
+      },
+      onPostsChanged: () => {
+        refreshSystemTrayMenu()
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('posts:updated')
+        }
+      },
+      onOpenPost: openPostFromNotification
+    })
 
     app.on('activate', () => {
       showMainWindow()
@@ -154,6 +169,7 @@ if (!gotSingleInstanceLock) {
   app.on('before-quit', () => {
     isQuitting = true
     stopReminderEngine()
+    stopRootFolderWatcher()
     destroySystemTray()
   })
 

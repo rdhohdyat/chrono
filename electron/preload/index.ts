@@ -15,6 +15,10 @@ export const api = {
   }): Promise<ContentPost | null> => ipcRenderer.invoke('posts:writeCaption', payload),
   checkPostFiles: (post: ContentPost): Promise<FileCheckResult> =>
     ipcRenderer.invoke('posts:checkFiles', post),
+  archivePostFolder: (
+    postId: string
+  ): Promise<{ post: ContentPost | null; archived: boolean; error?: string }> =>
+    ipcRenderer.invoke('posts:archiveFolder', postId),
 
   // Settings
   getSettings: (): Promise<AppSettings> => ipcRenderer.invoke('settings:get'),
@@ -50,6 +54,20 @@ export const api = {
     ipcRenderer.on('reminder:open-post', listener)
     return () => {
       ipcRenderer.removeListener('reminder:open-post', listener)
+    }
+  },
+  onInboxUpdated: (callback: () => void): (() => void) => {
+    const listener = (): void => callback()
+    ipcRenderer.on('inbox:updated', listener)
+    return () => {
+      ipcRenderer.removeListener('inbox:updated', listener)
+    }
+  },
+  onPostsUpdated: (callback: () => void): (() => void) => {
+    const listener = (): void => callback()
+    ipcRenderer.on('posts:updated', listener)
+    return () => {
+      ipcRenderer.removeListener('posts:updated', listener)
     }
   }
 }

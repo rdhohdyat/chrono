@@ -102,11 +102,26 @@ export function PostFormModal({
       .trim()
 
     if (replaceTitleIfEmpty) {
-      setTitle((prev) => (prev.trim() ? prev : cleanTitle || scanned.folderName))
+      setTitle((prev) => (prev.trim() ? prev : scanned.meta?.title || cleanTitle || scanned.folderName))
     }
 
+    if (scanned.meta?.notes) {
+      setNotes((prev) => (prev.trim() ? prev : scanned.meta?.notes || ''))
+    }
+
+    const metaPlatforms = scanned.meta?.platforms || []
     const detectedIds = Object.keys(scanned.detectedCaptions)
-    if (detectedIds.length > 0) {
+    if (metaPlatforms.length > 0) {
+      const nextMap: Record<string, boolean> = {}
+      for (const p of platforms) {
+        const stem = p.captionFileName.replace(/\.[^.]+$/, '').toLowerCase()
+        nextMap[p.id] =
+          metaPlatforms.includes(p.id.toLowerCase()) ||
+          metaPlatforms.includes(p.name.toLowerCase()) ||
+          metaPlatforms.includes(stem)
+      }
+      setSelectedPlatforms(nextMap)
+    } else if (detectedIds.length > 0) {
       const nextMap: Record<string, boolean> = {}
       for (const p of platforms) {
         nextMap[p.id] = Boolean(scanned.detectedCaptions[p.id])

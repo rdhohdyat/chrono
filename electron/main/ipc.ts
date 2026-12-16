@@ -3,12 +3,14 @@ import fs from 'fs'
 import path from 'path'
 import { AppSettings, ContentPost } from '../../src/types'
 import {
+  archivePostFolderOnDisk,
   checkPostFiles,
   scanRootFolderInbox,
   scanSingleFolder,
   syncPostCaptionsFromDisk,
   writePlatformCaptionToDisk
 } from './folderScanner'
+import { getRenderingFolderSet, restartRootFolderWatcher } from './folderWatcher'
 import { sendNativeNotification } from './reminderEngine'
 import { deletePostById, getPosts, getSettings, saveSettings, upsertPost } from './store'
 
@@ -100,6 +102,22 @@ export const registerIpcHandlers = (
     return checkPostFiles(post)
   })
 
+  ipcMain.handle('posts:archiveFolder', (_event, postId: string) => {
+    const posts = getPosts()
+    const target = posts.find((p) => p.id === postId)
+    if (!target) {
+      return { post: null, archived: false, error: 'Jadwal tidak ditemukan.' }
+    }
+    const settings = getSettings()
+    const result = archivePostFolderOnDisk(target, settings.rootFolderPath)
+    if (result.archived) {
+      const saved = upsertPost(result.post)
+      onPostsChanged?.()
+      return { post: saved, archived: true }
+    }
+    return { post: target, archived: false, error: result.error }
+  })
+
   // --- Settings ---
   ipcMain.handle('settings:get', () => {
     return getSettings()
@@ -108,6 +126,7 @@ export const registerIpcHandlers = (
   ipcMain.handle('settings:save', (_event, nextSettings: AppSettings) => {
     const saved = saveSettings(nextSettings)
     applyAutoStartSetting(saved.autoStartWindows)
+    restartRootFolderWatcher()
     return saved
   })
 
@@ -174,7 +193,12 @@ export const registerIpcHandlers = (
   ipcMain.handle('folder:scanInbox', () => {
     const settings = getSettings()
     const posts = getPosts()
-    return scanRootFolderInbox(settings.rootFolderPath, settings.platforms, posts)
+    return scanRootFolderInbox(
+      settings.rootFolderPath,
+      settings.platforms,
+      posts,
+      getRenderingFolderSet()
+    )
   })
 
   // --- OS Shell & Clipboard ---
