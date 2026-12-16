@@ -18,7 +18,8 @@ import {
   createPostFromScannedFolder,
   findNextAvailableSlots,
   formatDateTimeID,
-  formatTimeID
+  formatTimeID,
+  isPostFolderArchived
 } from './utils/media'
 
 export default function App() {
@@ -122,6 +123,26 @@ export default function App() {
     })
     return unsubscribe
   }, [])
+
+  // Subscribe to real-time live Root Folder watcher updates
+  useEffect(() => {
+    const unsubInbox = window.api?.onInboxUpdated?.(() => {
+      refreshInbox()
+    })
+    const unsubPosts = window.api?.onPostsUpdated?.(async () => {
+      if (!window.api) return
+      try {
+        const freshPosts = await window.api.getPosts()
+        setPosts(freshPosts)
+      } catch (err) {
+        console.error('[App] Failed refreshing posts from watcher:', err)
+      }
+    })
+    return () => {
+      unsubInbox?.()
+      unsubPosts?.()
+    }
+  }, [refreshInbox])
 
   useEffect(() => {
     const interval = setInterval(() => setNowMs(Date.now()), 30000)
@@ -268,9 +289,43 @@ export default function App() {
     setPosts((prev) => prev.map((p) => (p.id === syncedPost.id ? syncedPost : p)))
   }, [])
 
+  const handleArchivePostFolder = useCallback(
+    async (postId: string): Promise<void> => {
+      if (!window.api) return
+      const res = await window.api.archivePostFolder(postId)
+      if (res.archived && res.post) {
+        setPosts((prev) => prev.map((p) => (p.id === res.post!.id ? res.post! : p)))
+        pushToast('Folder konten dipindahkan ke _posted/ dan semua path diperbarui')
+        if (settings.rootFolderPath) {
+          refreshInbox()
+        }
+      } else if (res.error) {
+        pushToast(res.error, 'info')
+      }
+    },
+    [pushToast, refreshInbox, settings.rootFolderPath]
+  )
+
   const handleSavePost = async (post: ContentPost, silent = false): Promise<void> => {
-    const isUpdate = posts.some((p) => p.id === post.id)
-    const saved = window.api ? await window.api.savePost(post) : post
+    const previous = posts.find((p) => p.id === post.id)
+    const isUpdate = Boolean(previous)
+    let saved = window.api ? await window.api.savePost(post) : post
+
+    const justBecamePosted =
+      saved.status === 'posted' &&
+      previous?.status !== 'posted' &&
+      Boolean(saved.folderPath) &&
+      !isPostFolderArchived(saved.folderPath)
+
+    if (justBecamePosted && settings.autoArchiveOnPosted && window.api) {
+      const archiveRes = await window.api.archivePostFolder(saved.id)
+      if (archiveRes.archived && archiveRes.post) {
+        saved = archiveRes.post
+        pushToast('Status Posted: folder otomatis diarsipkan ke _posted/')
+      } else if (archiveRes.error) {
+        pushToast(archiveRes.error, 'info')
+      }
+    }
 
     setPosts((prev) => {
       const exists = prev.some((p) => p.id === saved.id)
@@ -407,17 +462,21 @@ export default function App() {
   }
 
   const handleAutoScheduleAllInbox = async (): Promise<void> => {
-    if (inboxItems.length === 0) return
+    const readyItems = inboxItems.filter((item) => !item.isRendering)
+    if (readyItems.length === 0) {
+      pushToast('Belum ada folder yang selesai render untuk dijadwalkan', 'info')
+      return
+    }
 
-    const slots = findNextAvailableSlots(posts, settings.autoScheduleSlots, inboxItems.length)
+    const slots = findNextAvailableSlots(posts, settings.autoScheduleSlots, readyItems.length)
     if (slots.length === 0) {
       pushToast('Tidak ditemukan slot kosong untuk menjadwalkan Inbox', 'info')
       return
     }
 
     const created: ContentPost[] = []
-    for (let i = 0; i < inboxItems.length && i < slots.length; i++) {
-      const folder = inboxItems[i]
+    for (let i = 0; i < readyItems.length && i < slots.length; i++) {
+      const folder = readyItems[i]
       const draftPost = createPostFromScannedFolder(folder, settings.platforms, slots[i])
       const saved = window.api ? await window.api.savePost(draftPost) : draftPost
       created.push(saved)
@@ -608,6 +667,7 @@ export default function App() {
         onClose={() => setSelectedPostId(null)}
         onEdit={handleOpenEditModal}
         onDuplicate={handleDuplicatePost}
+        onArchiveFolder={handleArchivePostFolder}
         onUpdatePost={handleSavePost}
         onDeletePost={handleDeletePost}
         onPostSynced={handlePostSynced}

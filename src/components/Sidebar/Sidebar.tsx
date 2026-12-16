@@ -1,6 +1,7 @@
 import { Draggable } from '@fullcalendar/interaction'
 import {
   AlertCircle,
+  AlertTriangle,
   CalendarArrowUp,
   CalendarCheck,
   Check,
@@ -11,6 +12,7 @@ import {
   FolderPlus,
   GripVertical,
   Inbox,
+  Loader2,
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
@@ -733,17 +735,23 @@ export function Sidebar({
             ) : (
               <>
                 <div className="mb-3 space-y-2 border-b border-rule pb-3">
-                  <button
-                    type="button"
-                    onClick={onAutoScheduleAllInbox}
-                    className="flex w-full items-center justify-center gap-1.5 rounded-md bg-ink px-3 py-2 text-xs font-semibold text-white transition hover:bg-ink-secondary"
-                  >
-                    <CalendarCheck className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>Jadwalkan Semua Otomatis ({inboxItems.length})</span>
-                  </button>
+                  {(() => {
+                    const readyInboxCount = inboxItems.filter((i) => !i.isRendering).length
+                    return (
+                      <button
+                        type="button"
+                        disabled={readyInboxCount === 0}
+                        onClick={onAutoScheduleAllInbox}
+                        className="flex w-full items-center justify-center gap-1.5 rounded-md bg-ink px-3 py-2 text-xs font-semibold text-white transition hover:bg-ink-secondary disabled:opacity-50"
+                      >
+                        <CalendarCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Jadwalkan Semua Otomatis ({readyInboxCount})</span>
+                      </button>
+                    )
+                  })()}
                   <p className="text-[11px] leading-snug text-ink-secondary">
-                    Otomatis mengisi slot jam rutin kosong terdekat, atau seret kartu ke tanggal di
-                    kalender.
+                    Dipantau otomatis. Seret kartu ke tanggal di kalender atau klik Auto untuk slot
+                    kosong terdekat.
                   </p>
                 </div>
 
@@ -751,17 +759,26 @@ export function Sidebar({
                   {inboxItems.map((item) => {
                     const thumbUrl = item.thumbnailPath ? toMediaUrl(item.thumbnailPath) : ''
                     const detectedIds = Object.keys(item.detectedCaptions)
+                    const displayTitle = item.meta?.title || item.folderName
+                    const rendering = Boolean(item.isRendering)
+                    const qaWarnings = item.qaWarnings || []
                     return (
                       <div
                         key={item.folderPath}
                         data-folder-path={item.folderPath}
-                        data-title={item.folderName}
-                        className="chrono-inbox-card cursor-grab rounded-md border border-control/70 bg-paper/70 p-2.5 transition hover:border-ink hover:bg-paper active:cursor-grabbing"
+                        data-title={displayTitle}
+                        className={`${
+                          rendering
+                            ? 'cursor-default border-rule bg-linen/70 opacity-90'
+                            : 'chrono-inbox-card cursor-grab border-control/70 bg-paper/70 hover:border-ink hover:bg-paper active:cursor-grabbing'
+                        } rounded-md border p-2.5 transition`}
                       >
                         <div className="flex items-start gap-2">
                           <GripVertical
                             aria-hidden="true"
-                            className="mt-1 h-4 w-4 shrink-0 text-ink-secondary"
+                            className={`mt-1 h-4 w-4 shrink-0 ${
+                              rendering ? 'text-rule' : 'text-ink-secondary'
+                            }`}
                           />
                           {thumbUrl ? (
                             <img
@@ -779,26 +796,55 @@ export function Sidebar({
                           <div className="min-w-0 flex-1">
                             <p
                               className="truncate text-xs font-semibold text-ink"
-                              title={item.folderName}
+                              title={displayTitle}
                             >
-                              {item.folderName}
+                              {displayTitle}
                             </p>
-                            <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-ink-secondary">
-                              {item.videoPath && (
-                                <span className="inline-flex items-center gap-1">
-                                  <Film className="h-3 w-3" aria-hidden="true" />
-                                  Video
-                                </span>
-                              )}
-                              {detectedIds.length > 0 && (
-                                <span className="inline-flex items-center gap-1 font-medium text-ink">
-                                  <FileText className="h-3 w-3" aria-hidden="true" />
-                                  {detectedIds.length} caption
-                                </span>
-                              )}
-                            </div>
+                            {rendering ? (
+                              <div className="mt-1 inline-flex items-center gap-1 rounded border border-[#AFC6DE] bg-[#EEF4FA] px-1.5 py-0.5 text-[10.5px] font-semibold text-[#1E3A5F]">
+                                <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                                <span>Sedang render...</span>
+                              </div>
+                            ) : (
+                              <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-ink-secondary">
+                                {item.videoPath && (
+                                  <span className="inline-flex items-center gap-1">
+                                    <Film className="h-3 w-3" aria-hidden="true" />
+                                    Video
+                                  </span>
+                                )}
+                                {detectedIds.length > 0 && (
+                                  <span className="inline-flex items-center gap-1 font-medium text-ink">
+                                    <FileText className="h-3 w-3" aria-hidden="true" />
+                                    {detectedIds.length} caption
+                                  </span>
+                                )}
+                                {item.meta?.title && (
+                                  <span className="rounded border border-rule bg-ivory px-1 font-mono text-[10px] text-ink-secondary">
+                                    meta
+                                  </span>
+                                )}
+                              </div>
+                            )}
                           </div>
                         </div>
+
+                        {!rendering && qaWarnings.length > 0 && (
+                          <div
+                            className="mt-2 rounded border border-[#E2C86B] bg-[#FEF9C3] px-2 py-1 text-[11px] text-[#854D0E]"
+                            title={qaWarnings.join(' | ')}
+                          >
+                            <div className="flex items-start gap-1.5">
+                              <AlertTriangle
+                                className="mt-0.5 h-3 w-3 shrink-0"
+                                aria-hidden="true"
+                              />
+                              <span className="line-clamp-2 font-medium">
+                                {qaWarnings.join(', ')}
+                              </span>
+                            </div>
+                          </div>
+                        )}
 
                         <div className="mt-2.5 flex items-center justify-between gap-1.5 border-t border-rule pt-2">
                           <button
@@ -812,17 +858,19 @@ export function Sidebar({
                           <div className="flex items-center gap-1.5">
                             <button
                               type="button"
+                              disabled={rendering}
                               onClick={() => onAutoScheduleInboxItem(item)}
                               title="Jadwalkan otomatis ke slot kosong terdekat"
-                              className="inline-flex items-center gap-1 rounded-md bg-vermilion px-2.5 py-1 text-xs font-semibold text-white transition hover:bg-vermilion-hover"
+                              className="inline-flex items-center gap-1 rounded-md bg-vermilion px-2.5 py-1 text-xs font-semibold text-white transition hover:bg-vermilion-hover disabled:opacity-45"
                             >
                               <CalendarCheck className="h-3 w-3" aria-hidden="true" />
                               <span>Auto</span>
                             </button>
                             <button
                               type="button"
+                              disabled={rendering}
                               onClick={() => onScheduleInboxItem(item)}
-                              className="rounded-md border border-control bg-ivory px-2 py-1 text-xs font-semibold text-ink transition hover:bg-linen"
+                              className="rounded-md border border-control bg-ivory px-2 py-1 text-xs font-semibold text-ink transition hover:bg-linen disabled:opacity-45"
                             >
                               Atur
                             </button>

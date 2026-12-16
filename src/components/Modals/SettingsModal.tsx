@@ -1,8 +1,8 @@
-import { Clock, Plus, Send, Trash2, X } from 'lucide-react'
+import { ClipboardCheck, Clock, Copy, Plus, Send, Trash2, X } from 'lucide-react'
 import React, { useEffect, useRef, useState } from 'react'
 import { useFocusTrap } from '../../hooks/useFocusTrap'
 import { AppSettings, PlatformConfig } from '../../types'
-import { normalizeSlots } from '../../utils/media'
+import { buildAiFolderSpecPrompt, normalizeSlots } from '../../utils/media'
 
 interface SettingsModalProps {
   isOpen: boolean
@@ -49,6 +49,7 @@ export function SettingsModal({
 
   const [newSlotTime, setNewSlotTime] = useState('20:00')
   const [slotError, setSlotError] = useState('')
+  const [copiedPrompt, setCopiedPrompt] = useState(false)
   const modalRef = useRef<HTMLDivElement | null>(null)
 
   useFocusTrap(modalRef, isOpen, onClose)
@@ -66,6 +67,7 @@ export function SettingsModal({
     setPlatformError('')
     setNewSlotTime('20:00')
     setSlotError('')
+    setCopiedPrompt(false)
     setSaving(false)
   }, [isOpen, settings])
 
@@ -77,6 +79,17 @@ export function SettingsModal({
     if (picked) {
       setDraft((prev) => ({ ...prev, rootFolderPath: picked }))
     }
+  }
+
+  const handleCopyAiSpecPrompt = async (): Promise<void> => {
+    const promptText = buildAiFolderSpecPrompt(draft.rootFolderPath, draft.platforms)
+    if (window.api) {
+      await window.api.copyText(promptText)
+    } else if (navigator.clipboard) {
+      await navigator.clipboard.writeText(promptText)
+    }
+    setCopiedPrompt(true)
+    setTimeout(() => setCopiedPrompt(false), 2000)
   }
 
   const handleNewNameChange = (name: string): void => {
@@ -244,6 +257,89 @@ export function SettingsModal({
                   Hapus
                 </button>
               )}
+            </div>
+
+            {/* AI Pipeline Prompt Copy + Automation Toggles */}
+            <div className="mt-4 divide-y divide-rule border-y border-rule">
+              <div className="flex flex-wrap items-center justify-between gap-2 py-3">
+                <div>
+                  <div className="text-xs font-semibold text-ink">
+                    Instruksi Struktur Folder untuk AI Renderer
+                  </div>
+                  <div className="text-xs text-ink-secondary">
+                    Salin format folder, file caption (.txt), dan meta.json opsional untuk prompt AI
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleCopyAiSpecPrompt}
+                  className={`inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-semibold transition ${
+                    copiedPrompt
+                      ? 'border-[#9AD0AC] bg-[#EAF7EE] text-[#166534]'
+                      : 'border-control bg-ivory text-ink hover:bg-linen'
+                  }`}
+                >
+                  {copiedPrompt ? (
+                    <>
+                      <ClipboardCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Tersalin</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Copy Prompt AI</span>
+                    </>
+                  )}
+                </button>
+              </div>
+
+              <label
+                htmlFor="setting-auto-schedule-new"
+                className="flex items-center justify-between gap-4 py-3"
+              >
+                <div>
+                  <div className="text-xs font-semibold text-ink">
+                    Jadwalkan otomatis folder baru setelah selesai render
+                  </div>
+                  <div className="text-xs text-ink-secondary">
+                    Folder baru di Root Folder langsung masuk slot kosong terdekat saat ukuran video
+                    sudah stabil
+                  </div>
+                </div>
+                <input
+                  id="setting-auto-schedule-new"
+                  type="checkbox"
+                  checked={draft.autoScheduleNewFolders}
+                  onChange={(e) =>
+                    setDraft((prev) => ({ ...prev, autoScheduleNewFolders: e.target.checked }))
+                  }
+                  className="h-4 w-4 rounded border-control accent-vermilion"
+                />
+              </label>
+
+              <label
+                htmlFor="setting-auto-archive-posted"
+                className="flex items-center justify-between gap-4 py-3"
+              >
+                <div>
+                  <div className="text-xs font-semibold text-ink">
+                    Arsipkan otomatis ke folder _posted saat status Posted
+                  </div>
+                  <div className="text-xs text-ink-secondary">
+                    Memindahkan folder konten selesai ke _posted/ dan memperbarui semua path agar
+                    preview tetap aktif
+                  </div>
+                </div>
+                <input
+                  id="setting-auto-archive-posted"
+                  type="checkbox"
+                  checked={draft.autoArchiveOnPosted}
+                  onChange={(e) =>
+                    setDraft((prev) => ({ ...prev, autoArchiveOnPosted: e.target.checked }))
+                  }
+                  className="h-4 w-4 rounded border-control accent-vermilion"
+                />
+              </label>
             </div>
           </section>
 

@@ -99,12 +99,25 @@ export const createPostFromScannedFolder = (
 ): ContentPost => {
   const now = new Date().toISOString()
   const detectedIds = Object.keys(folder.detectedCaptions)
+  const metaPlatforms = folder.meta?.platforms || []
   const platformMap: Record<string, PlatformPostEntry> = {}
 
   for (const p of platforms) {
     const detected = folder.detectedCaptions[p.id]
+    const fileStem = p.captionFileName.replace(/\.[^.]+$/, '').toLowerCase()
+    const metaMatch =
+      metaPlatforms.length > 0 &&
+      (metaPlatforms.includes(p.id.toLowerCase()) ||
+        metaPlatforms.includes(p.name.toLowerCase()) ||
+        metaPlatforms.includes(fileStem))
+
     const shouldEnable =
-      detectedIds.length > 0 ? Boolean(detected) : p.isDefault
+      metaPlatforms.length > 0
+        ? metaMatch
+        : detectedIds.length > 0
+          ? Boolean(detected)
+          : p.isDefault
+
     platformMap[p.id] = {
       enabled: shouldEnable,
       posted: false,
@@ -121,9 +134,9 @@ export const createPostFromScannedFolder = (
 
   return {
     id: crypto.randomUUID(),
-    title: cleanTitle || folder.folderName,
+    title: folder.meta?.title || cleanTitle || folder.folderName,
     scheduledAt: scheduledDate.toISOString(),
-    status: folder.videoPath ? 'ready' : 'draft',
+    status: folder.videoPath && (folder.videoSizeBytes ?? 1) > 0 ? 'ready' : 'draft',
     folderPath: folder.folderPath,
     videoPath: folder.videoPath,
     thumbnailPath: folder.thumbnailPath,
@@ -131,9 +144,75 @@ export const createPostFromScannedFolder = (
     reminderEnabled: true,
     remindedBefore: false,
     remindedOnTime: false,
+    notes: folder.meta?.notes,
     createdAt: now,
     updatedAt: now
   }
+}
+
+export const getPostQaWarnings = (post: ContentPost, platforms: PlatformConfig[]): string[] => {
+  const warnings: string[] = []
+  if (!post.videoPath) {
+    warnings.push('File video belum dihubungkan')
+  }
+  if (!post.thumbnailPath) {
+    warnings.push('Thumbnail belum tersedia')
+  }
+
+  const enabledPlatforms = platforms.filter((p) => post.platforms[p.id]?.enabled)
+  if (enabledPlatforms.length === 0) {
+    warnings.push('Belum ada target platform aktif')
+  } else {
+    for (const p of enabledPlatforms) {
+      const text = post.platforms[p.id]?.caption || ''
+      if (!text.trim()) {
+        warnings.push(`Caption ${p.name} masih kosong`)
+      } else if (text.length > 2200) {
+        warnings.push(`Caption ${p.name} melebihi 2.200 karakter (${text.length})`)
+      }
+    }
+  }
+
+  return warnings
+}
+
+export const isPostFolderArchived = (folderPath?: string): boolean => {
+  if (!folderPath) return false
+  const normalized = folderPath.replace(/\//g, '\\').toLowerCase()
+  return normalized.includes('\\_posted\\')
+}
+
+export const buildAiFolderSpecPrompt = (
+  rootFolderPath: string,
+  platforms: PlatformConfig[]
+): string => {
+  const rootDisplay = rootFolderPath || 'D:\\Konten\\Siap-Post'
+  const captionFiles = platforms
+    .map((p) => `    ├── ${p.captionFileName}          # Caption khusus ${p.name} (maks 2.200 karakter)`)
+    .join('\n')
+  const platformIds = platforms.map((p) => `"${p.id}"`).join(', ')
+
+  return [
+    `Simpan setiap hasil render konten ke dalam 1 subfolder baru di dalam:`,
+    `${rootDisplay}\\YYYY-MM-DD_slug-judul-konten\\`,
+    ``,
+    `Struktur file wajib di dalam subfolder:`,
+    `    ├── video.mp4            # Video hasil render utama (H.264/MP4)`,
+    `    ├── thumbnail.jpg        # 1 gambar thumbnail (.jpg atau .png)`,
+    captionFiles,
+    `    └── meta.json            # Opsional: metadata judul, catatan, dan target platform`,
+    ``,
+    `Contoh isi meta.json (opsional):`,
+    `{`,
+    `  "title": "Judul Konten yang Rapi untuk Kalender",`,
+    `  "notes": "Catatan produksi, link audio, atau CTA komentar",`,
+    `  "platforms": [${platformIds}]`,
+    `}`,
+    ``,
+    `Aturan penting:`,
+    `1. Jangan menaruh file di dalam folder _posted (khusus arsip otomatis).`,
+    `2. Pastikan setiap file caption (.txt) berformat UTF-8 dan tidak kosong.`
+  ].join('\n')
 }
 
 export const getEnabledPlatformIds = (

@@ -1,18 +1,22 @@
+import crypto from 'crypto'
 import fs from 'fs'
 import path from 'path'
 import {
   ContentPost,
   DetectedPlatformCaption,
   FileCheckResult,
+  FolderMetaJson,
   PlatformConfig,
+  PlatformPostEntry,
   ScannedFolderData
 } from '../../src/types'
 
 const VIDEO_EXTS = new Set(['.mp4', '.mov', '.webm', '.mkv', '.m4v', '.avi'])
 const IMAGE_EXTS = new Set(['.jpg', '.jpeg', '.png', '.webp', '.avif'])
 const CAPTION_EXTS = new Set(['.txt', '.md'])
+const MAX_SAFE_CAPTION_LENGTH = 2200
 
-const normalizeWinPath = (p: string): string => path.resolve(p).toLowerCase()
+export const normalizeWinPath = (p: string): string => path.resolve(p).toLowerCase()
 
 const matchPlatformByFileName = (
   fileName: string,
@@ -39,9 +43,41 @@ const matchPlatformByFileName = (
   return undefined
 }
 
+const parseMetaJson = (
+  folderPath: string
+): { meta?: FolderMetaJson; invalid: boolean } => {
+  const metaPath = path.join(folderPath, 'meta.json')
+  if (!fs.existsSync(metaPath)) return { invalid: false }
+
+  try {
+    const raw = fs.readFileSync(metaPath, 'utf-8')
+    const parsed = JSON.parse(raw)
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return { invalid: true }
+    }
+    const meta: FolderMetaJson = {}
+    if (typeof parsed.title === 'string' && parsed.title.trim()) {
+      meta.title = parsed.title.trim()
+    }
+    if (typeof parsed.notes === 'string' && parsed.notes.trim()) {
+      meta.notes = parsed.notes.trim()
+    }
+    if (Array.isArray(parsed.platforms)) {
+      meta.platforms = parsed.platforms
+        .filter((x: unknown): x is string => typeof x === 'string' && x.trim().length > 0)
+        .map((x: string) => x.trim().toLowerCase())
+    }
+    return { meta, invalid: false }
+  } catch (err) {
+    console.error('[folderScanner] Invalid meta.json in:', folderPath, err)
+    return { invalid: true }
+  }
+}
+
 export const scanSingleFolder = (
   folderPath: string,
-  platforms: PlatformConfig[]
+  platforms: PlatformConfig[],
+  isRendering = false
 ): ScannedFolderData | null => {
   if (!folderPath || !fs.existsSync(folderPath)) {
     return null
@@ -62,6 +98,14 @@ export const scanSingleFolder = (
       return aMp4 - bMp4 || a.localeCompare(b)
     })
     const videoPath = videoFiles[0] ? path.join(folderPath, videoFiles[0]) : undefined
+    let videoSizeBytes: number | undefined
+    if (videoPath && fs.existsSync(videoPath)) {
+      try {
+        videoSizeBytes = fs.statSync(videoPath).size
+      } catch {
+        videoSizeBytes = undefined
+      }
+    }
 
     // Pick thumbnail (prefer filename containing thumb/cover)
     const imageFiles = files.filter((f) => IMAGE_EXTS.has(path.extname(f).toLowerCase()))
@@ -74,6 +118,9 @@ export const scanSingleFolder = (
       return score(a) - score(b) || a.localeCompare(b)
     })
     const thumbnailPath = imageFiles[0] ? path.join(folderPath, imageFiles[0]) : undefined
+
+    // Parse optional meta.json
+    const { meta, invalid: metaInvalid } = parseMetaJson(folderPath)
 
     // Match per-platform caption files (.txt / .md)
     const detectedCaptions: Record<string, DetectedPlatformCaption> = {}
@@ -104,7 +151,6 @@ export const scanSingleFolder = (
       }
     }
 
-    // If no per-platform files exist but a general caption.txt exists, seed first default platform
     if (Object.keys(detectedCaptions).length === 0 && generalCaptionFile && platforms[0]) {
       try {
         const content = fs.readFileSync(generalCaptionFile, 'utf-8')
@@ -117,12 +163,46 @@ export const scanSingleFolder = (
       }
     }
 
+    // Build honest pre-flight QA warnings
+    const qaWarnings: string[] = []
+    if (!videoPath) {
+      qaWarnings.push('Video belum ada')
+    } else if (videoSizeBytes === 0 && !isRendering) {
+      qaWarnings.push('File video 0 KB (render gagal atau kosong)')
+    }
+
+    if (!thumbnailPath) {
+      qaWarnings.push('Thumbnail belum ada')
+    }
+
+    const captionEntries = Object.entries(detectedCaptions)
+    if (captionEntries.length === 0) {
+      qaWarnings.push('Belum ada file caption (.txt)')
+    } else {
+      for (const [, cap] of captionEntries) {
+        const fileLabel = path.basename(cap.captionFilePath)
+        if (!cap.caption.trim()) {
+          qaWarnings.push(`File ${fileLabel} masih kosong`)
+        } else if (cap.caption.length > MAX_SAFE_CAPTION_LENGTH) {
+          qaWarnings.push(`${fileLabel} melebihi 2.200 karakter`)
+        }
+      }
+    }
+
+    if (metaInvalid) {
+      qaWarnings.push('Format meta.json tidak valid')
+    }
+
     return {
       folderPath,
       folderName: path.basename(folderPath),
       videoPath,
+      videoSizeBytes,
       thumbnailPath,
       detectedCaptions,
+      meta,
+      isRendering,
+      qaWarnings,
       updatedAtMs: stat.mtimeMs
     }
   } catch (err) {
@@ -134,7 +214,8 @@ export const scanSingleFolder = (
 export const scanRootFolderInbox = (
   rootFolderPath: string,
   platforms: PlatformConfig[],
-  existingPosts: ContentPost[]
+  existingPosts: ContentPost[],
+  renderingFolders?: Set<string>
 ): ScannedFolderData[] => {
   if (!rootFolderPath || !fs.existsSync(rootFolderPath)) {
     return []
@@ -153,14 +234,17 @@ export const scanRootFolderInbox = (
 
     for (const entry of entries) {
       if (!entry.isDirectory()) continue
-      if (entry.name.startsWith('.')) continue
+      // Skip hidden folders and system/archive folders like _posted
+      if (entry.name.startsWith('.') || entry.name.startsWith('_')) continue
 
       const subPath = path.join(rootFolderPath, entry.name)
-      if (linkedFolders.has(normalizeWinPath(subPath))) {
+      const norm = normalizeWinPath(subPath)
+      if (linkedFolders.has(norm)) {
         continue
       }
 
-      const scanned = scanSingleFolder(subPath, platforms)
+      const isRendering = renderingFolders ? renderingFolders.has(norm) : false
+      const scanned = scanSingleFolder(subPath, platforms, isRendering)
       if (scanned) {
         results.push(scanned)
       }
@@ -174,6 +258,62 @@ export const scanRootFolderInbox = (
   }
 }
 
+export const buildPostFromScannedFolderMain = (
+  folder: ScannedFolderData,
+  platforms: PlatformConfig[],
+  scheduledDate: Date
+): ContentPost => {
+  const now = new Date().toISOString()
+  const detectedIds = Object.keys(folder.detectedCaptions)
+  const metaPlatforms = folder.meta?.platforms || []
+  const platformMap: Record<string, PlatformPostEntry> = {}
+
+  for (const p of platforms) {
+    const detected = folder.detectedCaptions[p.id]
+    const metaMatch =
+      metaPlatforms.length > 0 &&
+      (metaPlatforms.includes(p.id.toLowerCase()) ||
+        metaPlatforms.includes(p.name.toLowerCase()) ||
+        metaPlatforms.includes(path.basename(p.captionFileName, path.extname(p.captionFileName))))
+
+    const shouldEnable =
+      metaPlatforms.length > 0
+        ? metaMatch
+        : detectedIds.length > 0
+          ? Boolean(detected)
+          : p.isDefault
+
+    platformMap[p.id] = {
+      enabled: shouldEnable,
+      posted: false,
+      caption: detected?.caption || '',
+      captionFilePath: detected?.captionFilePath
+    }
+  }
+
+  const cleanFolderTitle = folder.folderName
+    .replace(/^\d{4}-\d{2}-\d{2}[_\-\s]+/, '')
+    .replace(/[_-]+/g, ' ')
+    .trim()
+
+  return {
+    id: crypto.randomUUID(),
+    title: folder.meta?.title || cleanFolderTitle || folder.folderName,
+    scheduledAt: scheduledDate.toISOString(),
+    status: folder.videoPath && (folder.videoSizeBytes ?? 0) > 0 ? 'ready' : 'draft',
+    folderPath: folder.folderPath,
+    videoPath: folder.videoPath,
+    thumbnailPath: folder.thumbnailPath,
+    platforms: platformMap,
+    reminderEnabled: true,
+    remindedBefore: false,
+    remindedOnTime: false,
+    notes: folder.meta?.notes,
+    createdAt: now,
+    updatedAt: now
+  }
+}
+
 export const syncPostCaptionsFromDisk = (
   post: ContentPost,
   platforms: PlatformConfig[]
@@ -181,7 +321,6 @@ export const syncPostCaptionsFromDisk = (
   let changed = false
   const nextPlatforms = { ...post.platforms }
 
-  // Also check if new platform caption files appeared in post.folderPath
   const scanned = post.folderPath ? scanSingleFolder(post.folderPath, platforms) : null
 
   for (const platform of platforms) {
@@ -254,5 +393,89 @@ export const checkPostFiles = (post: ContentPost): FileCheckResult => {
     folderExists: post.folderPath ? fs.existsSync(post.folderPath) : true,
     videoExists: post.videoPath ? fs.existsSync(post.videoPath) : true,
     thumbnailExists: post.thumbnailPath ? fs.existsSync(post.thumbnailPath) : true
+  }
+}
+
+const rewritePathPrefix = (
+  filePath: string | undefined,
+  oldFolder: string,
+  newFolder: string
+): string | undefined => {
+  if (!filePath) return undefined
+  const resolvedFile = path.resolve(filePath)
+  const resolvedOld = path.resolve(oldFolder)
+  if (resolvedFile.toLowerCase().startsWith(resolvedOld.toLowerCase() + path.sep)) {
+    const rel = resolvedFile.slice(resolvedOld.length + 1)
+    return path.join(newFolder, rel)
+  }
+  return filePath
+}
+
+export const archivePostFolderOnDisk = (
+  post: ContentPost,
+  rootFolderPath?: string
+): { post: ContentPost; archived: boolean; error?: string } => {
+  if (!post.folderPath || !fs.existsSync(post.folderPath)) {
+    return { post, archived: false, error: 'Folder konten tidak ditemukan di disk.' }
+  }
+
+  const resolvedSource = path.resolve(post.folderPath)
+  const parentDir = path.dirname(resolvedSource)
+
+  // Already archived inside _posted
+  if (path.basename(parentDir).toLowerCase() === '_posted') {
+    return { post, archived: false, error: 'Folder sudah berada di dalam _posted.' }
+  }
+
+  const archiveBase =
+    rootFolderPath && fs.existsSync(rootFolderPath)
+      ? path.join(path.resolve(rootFolderPath), '_posted')
+      : path.join(parentDir, '_posted')
+
+  try {
+    if (!fs.existsSync(archiveBase)) {
+      fs.mkdirSync(archiveBase, { recursive: true })
+    }
+
+    const baseName = path.basename(resolvedSource)
+    let destPath = path.join(archiveBase, baseName)
+    if (fs.existsSync(destPath)) {
+      destPath = path.join(archiveBase, `${baseName}_${Date.now()}`)
+    }
+
+    try {
+      fs.renameSync(resolvedSource, destPath)
+    } catch {
+      // Cross-device fallback
+      fs.cpSync(resolvedSource, destPath, { recursive: true })
+      fs.rmSync(resolvedSource, { recursive: true, force: true })
+    }
+
+    const nextPlatforms: Record<string, PlatformPostEntry> = {}
+    for (const [id, entry] of Object.entries(post.platforms)) {
+      nextPlatforms[id] = {
+        ...entry,
+        captionFilePath: rewritePathPrefix(entry.captionFilePath, resolvedSource, destPath)
+      }
+    }
+
+    const updated: ContentPost = {
+      ...post,
+      folderPath: destPath,
+      videoPath: rewritePathPrefix(post.videoPath, resolvedSource, destPath),
+      thumbnailPath: rewritePathPrefix(post.thumbnailPath, resolvedSource, destPath),
+      platforms: nextPlatforms,
+      archivedAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString()
+    }
+
+    return { post: updated, archived: true }
+  } catch (err) {
+    console.error('[folderScanner] Failed archiving folder:', err)
+    return {
+      post,
+      archived: false,
+      error: 'Gagal memindahkan folder. Pastikan video tidak sedang diputar atau dibuka aplikasi lain.'
+    }
   }
 }
