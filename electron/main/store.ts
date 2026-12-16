@@ -116,7 +116,11 @@ export const getSettings = (): AppSettings => {
       platforms:
         Array.isArray(parsed.platforms) && parsed.platforms.length > 0
           ? parsed.platforms
-          : [...DEFAULT_SETTINGS.platforms]
+          : [...DEFAULT_SETTINGS.platforms],
+      autoScheduleSlots:
+        Array.isArray(parsed.autoScheduleSlots) && parsed.autoScheduleSlots.length > 0
+          ? parsed.autoScheduleSlots
+          : [...DEFAULT_SETTINGS.autoScheduleSlots]
     }
   } catch (err) {
     console.error('[store] Failed to read settings.json:', err)

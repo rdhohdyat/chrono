@@ -36,6 +36,11 @@ export const api = {
   openExternalPlayer: (videoPath: string): Promise<boolean> =>
     ipcRenderer.invoke('shell:openExternalPlayer', videoPath),
   copyText: (text: string): Promise<boolean> => ipcRenderer.invoke('shell:copyText', text),
+  saveThumbnailFromDataUrl: (payload: {
+    postId: string
+    folderPath?: string
+    dataUrl: string
+  }): Promise<string | null> => ipcRenderer.invoke('media:saveThumbnailFromDataUrl', payload),
 
   // Events from Main
   onOpenPostFromReminder: (callback: (postId: string) => void): (() => void) => {

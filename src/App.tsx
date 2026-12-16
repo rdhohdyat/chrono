@@ -1,13 +1,25 @@
-import { BellRing, ChevronRight, X } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { ContentCalendar } from './components/Calendar/ContentCalendar'
+import { AlertTriangle, BellRing, ChevronRight, Filter, RefreshCw, X } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { ContentCalendar, ContentCalendarHandle } from './components/Calendar/ContentCalendar'
 import { DetailDrawer } from './components/DetailDrawer/DetailDrawer'
 import { PostFormModal } from './components/Modals/PostFormModal'
 import { SettingsModal } from './components/Modals/SettingsModal'
 import { Sidebar } from './components/Sidebar/Sidebar'
 import { ToastContainer, ToastMessage } from './components/ui/Toast'
-import { AppSettings, ContentPost, DEFAULT_SETTINGS, PostStatus, ScannedFolderData } from './types'
-import { createPostFromScannedFolder, formatDateTimeID, formatTimeID } from './utils/media'
+import {
+  AppSettings,
+  ContentPost,
+  DEFAULT_SETTINGS,
+  PlatformPostEntry,
+  PostStatus,
+  ScannedFolderData
+} from './types'
+import {
+  createPostFromScannedFolder,
+  findNextAvailableSlots,
+  formatDateTimeID,
+  formatTimeID
+} from './utils/media'
 
 export default function App() {
   const [posts, setPosts] = useState<ContentPost[]>([])
@@ -15,8 +27,12 @@ export default function App() {
   const [inboxItems, setInboxItems] = useState<ScannedFolderData[]>([])
   const [inboxLoading, setInboxLoading] = useState(false)
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState<string | null>(null)
 
-  // Live clock tick (every 30s) for upcoming reminder banner
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 960 : false
+  )
+
   const [nowMs, setNowMs] = useState<number>(() => Date.now())
   const [dismissedBannerId, setDismissedBannerId] = useState<string | null>(null)
 
@@ -34,6 +50,10 @@ export default function App() {
   const [initialFolderData, setInitialFolderData] = useState<ScannedFolderData | null>(null)
   const [defaultModalDate, setDefaultModalDate] = useState<Date | null>(null)
   const [isSettingsOpen, setIsSettingsOpen] = useState(false)
+
+  // Refs for keyboard shortcuts
+  const calendarRef = useRef<ContentCalendarHandle | null>(null)
+  const searchInputRef = useRef<HTMLInputElement | null>(null)
 
   // Toasts
   const [toasts, setToasts] = useState<ToastMessage[]>([])
@@ -63,30 +83,32 @@ export default function App() {
     }
   }, [])
 
-  useEffect(() => {
-    const loadInitialData = async (): Promise<void> => {
-      try {
-        if (window.api) {
-          const [loadedPosts, loadedSettings, loadedInbox] = await Promise.all([
-            window.api.getPosts(),
-            window.api.getSettings(),
-            window.api.scanInbox()
-          ])
-          setPosts(loadedPosts)
-          setSettings(loadedSettings)
-          setInboxItems(loadedInbox)
-        }
-      } catch (err) {
-        console.error('[App] Failed loading data:', err)
-      } finally {
-        setLoading(false)
+  const loadInitialData = useCallback(async () => {
+    setLoading(true)
+    setLoadError(null)
+    try {
+      if (window.api) {
+        const [loadedPosts, loadedSettings, loadedInbox] = await Promise.all([
+          window.api.getPosts(),
+          window.api.getSettings(),
+          window.api.scanInbox()
+        ])
+        setPosts(loadedPosts)
+        setSettings(loadedSettings)
+        setInboxItems(loadedInbox)
       }
+    } catch (err) {
+      console.error('[App] Failed loading data:', err)
+      setLoadError('Gagal memuat data jadwal lokal. Pastikan penyimpanan lokal bisa diakses.')
+    } finally {
+      setLoading(false)
     }
-
-    loadInitialData()
   }, [])
 
-  // Subscribe to Windows Notification / System Tray click -> open post Detail Drawer
+  useEffect(() => {
+    loadInitialData()
+  }, [loadInitialData])
+
   useEffect(() => {
     if (!window.api?.onOpenPostFromReminder) return
     const unsubscribe = window.api.onOpenPostFromReminder(async (postId: string) => {
@@ -101,13 +123,11 @@ export default function App() {
     return unsubscribe
   }, [])
 
-  // Periodic tick to keep upcoming reminder banner accurate
   useEffect(() => {
     const interval = setInterval(() => setNowMs(Date.now()), 30000)
     return () => clearInterval(interval)
   }, [])
 
-  // Auto-refresh Inbox whenever the window regains focus (e.g. after adding a folder in Explorer)
   useEffect(() => {
     const onFocus = (): void => {
       setNowMs(Date.now())
@@ -119,12 +139,55 @@ export default function App() {
     return () => window.removeEventListener('focus', onFocus)
   }, [settings.rootFolderPath, refreshInbox])
 
+  const handleOpenCreateModal = useCallback((date?: Date, folderData?: ScannedFolderData) => {
+    setEditingPost(null)
+    setInitialFolderData(folderData || null)
+    setDefaultModalDate(date || null)
+    setIsPostModalOpen(true)
+  }, [])
+
+  // Global desktop keyboard shortcuts (N, /, T, [, ]) when no modal/drawer/input is active
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent): void => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return
+      if (isPostModalOpen || isSettingsOpen || selectedPostId) return
+
+      const target = e.target as HTMLElement | null
+      const tag = target?.tagName?.toLowerCase()
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable) {
+        return
+      }
+
+      if (e.key === 'n' || e.key === 'N') {
+        e.preventDefault()
+        handleOpenCreateModal()
+      } else if (e.key === '/') {
+        e.preventDefault()
+        if (sidebarCollapsed) {
+          setSidebarCollapsed(false)
+        }
+        window.setTimeout(() => searchInputRef.current?.focus(), 0)
+      } else if (e.key === 't' || e.key === 'T') {
+        e.preventDefault()
+        calendarRef.current?.goToday()
+      } else if (e.key === '[') {
+        e.preventDefault()
+        calendarRef.current?.goPrev()
+      } else if (e.key === ']') {
+        e.preventDefault()
+        calendarRef.current?.goNext()
+      }
+    }
+
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [isPostModalOpen, isSettingsOpen, selectedPostId, sidebarCollapsed, handleOpenCreateModal])
+
   const selectedPost = useMemo(
     () => posts.find((p) => p.id === selectedPostId) || null,
     [posts, selectedPostId]
   )
 
-  // Find next non-posted post due within 30 minutes (or up to 15 minutes past due)
   const upcomingPost = useMemo(() => {
     const windowBeforeMs = Math.max(settings.reminderMinutesBefore, 30) * 60 * 1000
     const windowAfterMs = 15 * 60 * 1000
@@ -156,11 +219,26 @@ export default function App() {
     })
   }, [posts, statusFilter, platformFilter, searchQuery])
 
-  const handleOpenCreateModal = (date?: Date, folderData?: ScannedFolderData): void => {
-    setEditingPost(null)
-    setInitialFolderData(folderData || null)
-    setDefaultModalDate(date || null)
-    setIsPostModalOpen(true)
+  const activeFilterParts = useMemo(() => {
+    const parts: string[] = []
+    if (statusFilter !== 'all') {
+      const label = statusFilter === 'draft' ? 'Draft' : statusFilter === 'ready' ? 'Ready' : 'Posted'
+      parts.push(`Status: ${label}`)
+    }
+    if (platformFilter !== 'all') {
+      const pName = settings.platforms.find((p) => p.id === platformFilter)?.name || platformFilter
+      parts.push(`Platform: ${pName}`)
+    }
+    if (searchQuery.trim()) {
+      parts.push(`Cari: "${searchQuery.trim()}"`)
+    }
+    return parts
+  }, [statusFilter, platformFilter, searchQuery, settings.platforms])
+
+  const resetAllFilters = (): void => {
+    setStatusFilter('all')
+    setPlatformFilter('all')
+    setSearchQuery('')
   }
 
   const handleImportSingleFolder = async (): Promise<void> => {
@@ -210,6 +288,63 @@ export default function App() {
     }
   }
 
+  const handleDuplicatePost = async (source: ContentPost): Promise<void> => {
+    const now = new Date().toISOString()
+    const nextDate = new Date(source.scheduledAt)
+    nextDate.setDate(nextDate.getDate() + 1)
+
+    const clonedPlatforms: Record<string, PlatformPostEntry> = {}
+    for (const [id, entry] of Object.entries(source.platforms)) {
+      clonedPlatforms[id] = {
+        enabled: entry.enabled,
+        posted: false,
+        caption: entry.caption
+      }
+    }
+
+    const duplicated: ContentPost = {
+      id: crypto.randomUUID(),
+      title: `${source.title} (Salinan)`,
+      scheduledAt: nextDate.toISOString(),
+      status: 'draft',
+      platforms: clonedPlatforms,
+      reminderEnabled: source.reminderEnabled,
+      remindedBefore: false,
+      remindedOnTime: false,
+      notes: source.notes,
+      createdAt: now,
+      updatedAt: now
+    }
+
+    const saved = window.api ? await window.api.savePost(duplicated) : duplicated
+    setPosts((prev) => [...prev, saved])
+    setSelectedPostId(saved.id)
+    pushToast(`Jadwal diduplikat ke ${formatDateTimeID(saved.scheduledAt)}`)
+  }
+
+  const handleMoveOverdueToToday = async (post: ContentPost): Promise<void> => {
+    const original = new Date(post.scheduledAt)
+    const todayTarget = new Date()
+    todayTarget.setHours(original.getHours(), original.getMinutes(), 0, 0)
+    // If that hour already passed today, bump to next full hour
+    if (todayTarget.getTime() < Date.now()) {
+      const bumped = new Date()
+      bumped.setMinutes(0, 0, 0)
+      bumped.setHours(bumped.getHours() + 1)
+      todayTarget.setTime(bumped.getTime())
+    }
+
+    const updated: ContentPost = {
+      ...post,
+      scheduledAt: todayTarget.toISOString(),
+      updatedAt: new Date().toISOString()
+    }
+
+    const saved = window.api ? await window.api.savePost(updated) : updated
+    setPosts((prev) => prev.map((p) => (p.id === saved.id ? saved : p)))
+    pushToast(`"${saved.title}" digeser ke hari ini jam ${formatTimeID(saved.scheduledAt)}`)
+  }
+
   const handleDeletePost = async (postId: string): Promise<void> => {
     if (window.api) {
       await window.api.deletePost(postId)
@@ -255,6 +390,45 @@ export default function App() {
     pushToast(`"${saved.title}" dijadwalkan ke ${formatDateTimeID(saved.scheduledAt)}`)
   }
 
+  const handleAutoScheduleInboxItem = async (folder: ScannedFolderData): Promise<void> => {
+    const slot = findNextAvailableSlots(posts, settings.autoScheduleSlots, 1)[0]
+    if (!slot) {
+      pushToast('Tidak ditemukan slot kosong yang tersedia', 'info')
+      return
+    }
+
+    const newPost = createPostFromScannedFolder(folder, settings.platforms, slot)
+    const saved = window.api ? await window.api.savePost(newPost) : newPost
+
+    setPosts((prev) => [...prev, saved])
+    setInboxItems((prev) => prev.filter((item) => item.folderPath !== folder.folderPath))
+    setSelectedPostId(saved.id)
+    pushToast(`"${saved.title}" dijadwalkan otomatis ke ${formatDateTimeID(saved.scheduledAt)}`)
+  }
+
+  const handleAutoScheduleAllInbox = async (): Promise<void> => {
+    if (inboxItems.length === 0) return
+
+    const slots = findNextAvailableSlots(posts, settings.autoScheduleSlots, inboxItems.length)
+    if (slots.length === 0) {
+      pushToast('Tidak ditemukan slot kosong untuk menjadwalkan Inbox', 'info')
+      return
+    }
+
+    const created: ContentPost[] = []
+    for (let i = 0; i < inboxItems.length && i < slots.length; i++) {
+      const folder = inboxItems[i]
+      const draftPost = createPostFromScannedFolder(folder, settings.platforms, slots[i])
+      const saved = window.api ? await window.api.savePost(draftPost) : draftPost
+      created.push(saved)
+    }
+
+    const scheduledFolders = new Set(created.map((p) => p.folderPath))
+    setPosts((prev) => [...prev, ...created])
+    setInboxItems((prev) => prev.filter((item) => !scheduledFolders.has(item.folderPath)))
+    pushToast(`${created.length} konten di Inbox dijadwalkan otomatis ke slot rutin`)
+  }
+
   const handleSaveSettings = async (nextSettings: AppSettings): Promise<void> => {
     const saved = window.api ? await window.api.saveSettings(nextSettings) : nextSettings
     setSettings(saved)
@@ -274,8 +448,43 @@ export default function App() {
 
   if (loading) {
     return (
-      <div className="flex h-screen w-screen items-center justify-center bg-slate-50">
-        <div className="text-sm font-medium text-slate-500">Memuat Chrono...</div>
+      <div
+        role="status"
+        aria-live="polite"
+        className="flex h-screen w-screen flex-col items-center justify-center bg-paper px-6 text-center"
+      >
+        <div className="flex items-center gap-2">
+          <span aria-hidden="true" className="h-3 w-3 rounded-[2px] bg-vermilion" />
+          <span className="font-display text-xl font-bold text-ink">Chrono</span>
+        </div>
+        <p className="mt-2 text-xs font-medium text-ink-secondary">
+          Memuat jadwal konten dan pengaturan lokal...
+        </p>
+      </div>
+    )
+  }
+
+  if (loadError) {
+    return (
+      <div
+        role="alert"
+        className="flex h-screen w-screen flex-col items-center justify-center bg-paper px-6 text-center"
+      >
+        <div className="max-w-md rounded-lg border border-control bg-ivory p-6">
+          <AlertTriangle aria-hidden="true" className="mx-auto h-7 w-7 text-[#991B1B]" />
+          <h1 className="mt-3 font-display text-lg font-bold text-ink">
+            Tidak dapat memuat Chrono
+          </h1>
+          <p className="mt-1.5 text-xs leading-relaxed text-ink-secondary">{loadError}</p>
+          <button
+            type="button"
+            onClick={loadInitialData}
+            className="mt-4 inline-flex items-center gap-1.5 rounded-md bg-vermilion px-4 py-2 text-xs font-semibold text-white transition hover:bg-vermilion-hover"
+          >
+            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Coba Muat Ulang</span>
+          </button>
+        </div>
       </div>
     )
   }
@@ -286,7 +495,11 @@ export default function App() {
     : 0
 
   return (
-    <div className="flex h-screen w-screen overflow-hidden bg-slate-50 text-slate-900">
+    <div className="flex h-screen w-screen overflow-hidden bg-paper text-ink">
+      <a href="#main-calendar" className="skip-link">
+        Langsung ke kalender
+      </a>
+
       <Sidebar
         posts={posts}
         platforms={settings.platforms}
@@ -296,58 +509,92 @@ export default function App() {
         statusFilter={statusFilter}
         platformFilter={platformFilter}
         searchQuery={searchQuery}
+        searchInputRef={searchInputRef}
+        collapsed={sidebarCollapsed}
+        onToggleCollapse={() => setSidebarCollapsed((c) => !c)}
         onStatusFilterChange={setStatusFilter}
         onPlatformFilterChange={setPlatformFilter}
         onSearchQueryChange={setSearchQuery}
         onCreatePost={() => handleOpenCreateModal()}
         onImportFolder={handleImportSingleFolder}
         onSelectPost={handleSelectPost}
+        onMoveOverdueToToday={handleMoveOverdueToToday}
         onScheduleInboxItem={(folder) => handleOpenCreateModal(undefined, folder)}
+        onAutoScheduleInboxItem={handleAutoScheduleInboxItem}
+        onAutoScheduleAllInbox={handleAutoScheduleAllInbox}
         onRefreshInbox={refreshInbox}
         onOpenSettings={() => setIsSettingsOpen(true)}
       />
 
       <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
+        {/* Active Filter Indicator Bar (prevents hidden-schedule confusion) */}
+        {activeFilterParts.length > 0 && (
+          <div
+            role="status"
+            className="mx-4 mt-4 flex flex-wrap items-center justify-between gap-2 rounded-md border border-control bg-linen px-4 py-2 text-xs"
+          >
+            <div className="flex flex-wrap items-center gap-2 text-ink">
+              <Filter className="h-3.5 w-3.5 shrink-0 text-ink-secondary" aria-hidden="true" />
+              <span className="font-bold">Filter aktif:</span>
+              <span>{activeFilterParts.join(' · ')}</span>
+              <span className="font-mono text-ink-secondary">
+                ({filteredPosts.length} dari {posts.length} jadwal tampil)
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={resetAllFilters}
+              className="rounded-md bg-ink px-2.5 py-1 text-xs font-semibold text-white transition hover:bg-ink-secondary"
+            >
+              Tampilkan Semua
+            </button>
+          </div>
+        )}
+
         {showUpcomingBanner && upcomingPost && (
-          <div className="mx-5 mt-4 flex items-center justify-between gap-3 rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-2.5 shadow-soft">
+          <div
+            role="status"
+            className="mx-4 mt-4 flex items-center justify-between gap-3 rounded-md border border-vermilion-border bg-vermilion-soft px-4 py-2.5"
+          >
             <button
               type="button"
               onClick={() => handleSelectPost(upcomingPost)}
               className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
             >
-              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-indigo-600 text-white">
-                <BellRing className="h-4 w-4" />
-              </span>
-              <div className="min-w-0 flex-1">
-                <span className="text-xs font-bold text-indigo-950">
+              <BellRing
+                aria-hidden="true"
+                className="h-4 w-4 shrink-0 text-vermilion-text"
+              />
+              <div className="min-w-0 flex-1 truncate text-xs">
+                <span className="font-bold text-vermilion-text">
                   {minutesUntilUpcoming > 0
                     ? `Segera tayang ${minutesUntilUpcoming} menit lagi (${formatTimeID(upcomingPost.scheduledAt)})`
                     : `Waktunya posting (${formatTimeID(upcomingPost.scheduledAt)})`}
                 </span>
-                <span className="mx-1.5 text-indigo-300">•</span>
-                <span className="truncate text-xs font-semibold text-indigo-700">
-                  {upcomingPost.title}
-                </span>
+                <span className="mx-1.5 text-ink-secondary">:</span>
+                <span className="font-semibold text-ink">{upcomingPost.title}</span>
               </div>
-              <span className="inline-flex shrink-0 items-center gap-0.5 text-xs font-semibold text-indigo-700">
-                Buka Detail
-                <ChevronRight className="h-3.5 w-3.5" />
+              <span className="inline-flex shrink-0 items-center gap-0.5 text-xs font-bold text-vermilion-text underline underline-offset-2">
+                <span>Buka Detail</span>
+                <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
               </span>
             </button>
             <button
               type="button"
               onClick={() => setDismissedBannerId(upcomingPost.id)}
-              aria-label="Tutup pengingat"
-              className="rounded-lg p-1 text-indigo-400 transition hover:bg-indigo-100 hover:text-indigo-700"
+              aria-label="Tutup pengingat jadwal terdekat"
+              className="rounded p-1 text-vermilion-text transition hover:bg-ivory"
             >
-              <X className="h-3.5 w-3.5" />
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
           </div>
         )}
 
         <ContentCalendar
+          ref={calendarRef}
           posts={filteredPosts}
           platforms={settings.platforms}
+          autoScheduleSlots={settings.autoScheduleSlots}
           onSelectPost={handleSelectPost}
           onDateClick={(date) => handleOpenCreateModal(date)}
           onMovePost={handleMovePost}
@@ -360,6 +607,7 @@ export default function App() {
         platforms={settings.platforms}
         onClose={() => setSelectedPostId(null)}
         onEdit={handleOpenEditModal}
+        onDuplicate={handleDuplicatePost}
         onUpdatePost={handleSavePost}
         onDeletePost={handleDeletePost}
         onPostSynced={handlePostSynced}
@@ -371,6 +619,8 @@ export default function App() {
         editingPost={editingPost}
         initialFolderData={initialFolderData}
         defaultDate={defaultModalDate}
+        posts={posts}
+        autoScheduleSlots={settings.autoScheduleSlots}
         platforms={settings.platforms}
         onClose={() => setIsPostModalOpen(false)}
         onSave={(post) => handleSavePost(post, false)}

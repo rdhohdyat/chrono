@@ -1,16 +1,8 @@
-import {
-  Bell,
-  FolderOpen,
-  Monitor,
-  Plus,
-  Send,
-  Settings,
-  Tag,
-  Trash2,
-  X
-} from 'lucide-react'
-import React, { useEffect, useState } from 'react'
+import { Clock, Plus, Send, Trash2, X } from 'lucide-react'
+import React, { useEffect, useRef, useState } from 'react'
+import { useFocusTrap } from '../../hooks/useFocusTrap'
 import { AppSettings, PlatformConfig } from '../../types'
+import { normalizeSlots } from '../../utils/media'
 
 interface SettingsModalProps {
   isOpen: boolean
@@ -21,17 +13,14 @@ interface SettingsModalProps {
 }
 
 const COLOR_PRESETS = [
-  '#0F172A',
-  '#4F46E5',
-  '#2563EB',
-  '#0284C7',
-  '#0D9488',
-  '#059669',
-  '#D97706',
-  '#EA580C',
-  '#DB2777',
-  '#DC2626',
-  '#7C3AED'
+  { hex: '#1C1917', name: 'Charcoal' },
+  { hex: '#B53820', name: 'Vermilion' },
+  { hex: '#1E3A5F', name: 'Navy' },
+  { hex: '#166534', name: 'Forest' },
+  { hex: '#854D0E', name: 'Ochre' },
+  { hex: '#9D174D', name: 'Berry' },
+  { hex: '#0F766E', name: 'Teal' },
+  { hex: '#5B21B6', name: 'Plum' }
 ]
 
 const REMINDER_OPTIONS = [
@@ -53,22 +42,30 @@ export function SettingsModal({
   const [draft, setDraft] = useState<AppSettings>(settings)
   const [saving, setSaving] = useState(false)
 
-  // Custom platform form
   const [newPlatformName, setNewPlatformName] = useState('')
   const [newCaptionFile, setNewCaptionFile] = useState('')
-  const [newPlatformColor, setNewPlatformColor] = useState('#2563EB')
+  const [newPlatformColor, setNewPlatformColor] = useState('#1E3A5F')
   const [platformError, setPlatformError] = useState('')
+
+  const [newSlotTime, setNewSlotTime] = useState('20:00')
+  const [slotError, setSlotError] = useState('')
+  const modalRef = useRef<HTMLDivElement | null>(null)
+
+  useFocusTrap(modalRef, isOpen, onClose)
 
   useEffect(() => {
     if (!isOpen) return
     setDraft({
       ...settings,
-      platforms: settings.platforms.map((p) => ({ ...p }))
+      platforms: settings.platforms.map((p) => ({ ...p })),
+      autoScheduleSlots: normalizeSlots(settings.autoScheduleSlots || ['14:00', '18:00'])
     })
     setNewPlatformName('')
     setNewCaptionFile('')
-    setNewPlatformColor('#2563EB')
+    setNewPlatformColor('#1E3A5F')
     setPlatformError('')
+    setNewSlotTime('20:00')
+    setSlotError('')
     setSaving(false)
   }, [isOpen, settings])
 
@@ -85,7 +82,6 @@ export function SettingsModal({
   const handleNewNameChange = (name: string): void => {
     setNewPlatformName(name)
     setPlatformError('')
-    // Auto-suggest caption filename if user hasn't typed custom one yet
     const slug = name
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '-')
@@ -96,7 +92,7 @@ export function SettingsModal({
   const handleAddCustomPlatform = (): void => {
     const trimmedName = newPlatformName.trim()
     if (!trimmedName) {
-      setPlatformError('Nama platform wajib diisi')
+      setPlatformError('Nama platform wajib diisi.')
       return
     }
 
@@ -107,7 +103,7 @@ export function SettingsModal({
 
     const id = baseId || `custom_${Date.now()}`
     if (draft.platforms.some((p) => p.id === id)) {
-      setPlatformError('Platform dengan nama serupa sudah ada')
+      setPlatformError('Platform dengan nama serupa sudah ada.')
       return
     }
 
@@ -142,6 +138,34 @@ export function SettingsModal({
     }))
   }
 
+  const handleAddSlot = (): void => {
+    if (!newSlotTime) {
+      setSlotError('Pilih jam terlebih dahulu.')
+      return
+    }
+    if (draft.autoScheduleSlots.includes(newSlotTime)) {
+      setSlotError(`Slot jam ${newSlotTime} sudah ada.`)
+      return
+    }
+    setDraft((prev) => ({
+      ...prev,
+      autoScheduleSlots: normalizeSlots([...prev.autoScheduleSlots, newSlotTime])
+    }))
+    setSlotError('')
+  }
+
+  const handleRemoveSlot = (slot: string): void => {
+    if (draft.autoScheduleSlots.length <= 1) {
+      setSlotError('Minimal harus ada 1 slot jam jadwal otomatis.')
+      return
+    }
+    setDraft((prev) => ({
+      ...prev,
+      autoScheduleSlots: prev.autoScheduleSlots.filter((s) => s !== slot)
+    }))
+    setSlotError('')
+  }
+
   const handleSubmit = async (e: React.FormEvent): Promise<void> => {
     e.preventDefault()
     setSaving(true)
@@ -154,45 +178,52 @@ export function SettingsModal({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/35 p-4 backdrop-blur-[2px]">
-      <div className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-modal">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#1C1917]/35 p-4"
+      onClick={onClose}
+    >
+      <div
+        ref={modalRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="settings-modal-title"
+        onClick={(e) => e.stopPropagation()}
+        className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-lg border border-control bg-ivory shadow-floating"
+      >
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600">
-              <Settings className="h-4 w-4" />
-            </div>
-            <div>
-              <h2 className="text-base font-bold text-slate-900">Pengaturan Chrono</h2>
-              <p className="text-xs text-slate-500">
-                Root folder auto-scan, platform custom, notifikasi, dan system tray.
-              </p>
-            </div>
+        <header className="flex items-center justify-between border-b border-rule px-6 py-4">
+          <div>
+            <h2 id="settings-modal-title" className="font-display text-lg font-bold text-ink">
+              Pengaturan Chrono
+            </h2>
+            <p className="mt-0.5 text-xs text-ink-secondary">
+              Root folder auto-scan, platform custom, notifikasi, dan system tray.
+            </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-100 hover:text-slate-600"
+            aria-label="Tutup dialog pengaturan"
+            className="flex h-8 w-8 items-center justify-center rounded-md border border-control bg-ivory text-ink transition hover:bg-linen"
           >
-            <X className="h-4 w-4" />
+            <X className="h-4 w-4" aria-hidden="true" />
           </button>
-        </div>
+        </header>
 
-        {/* Scrollable Form */}
-        <form onSubmit={handleSubmit} className="flex-1 space-y-6 overflow-y-auto px-6 py-5">
+        {/* Scrollable Form (flattened with hairline section rules) */}
+        <form onSubmit={handleSubmit} className="flex-1 divide-y divide-rule overflow-y-auto px-6">
           {/* 1. Root Folder */}
-          <section className="rounded-2xl border border-slate-200 bg-slate-50/60 p-4">
-            <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-700">
-              <FolderOpen className="h-4 w-4 text-indigo-600" />
-              <span>Root Folder Konten (Inbox Auto-Scan)</span>
-            </div>
-            <p className="mt-1 text-xs leading-relaxed text-slate-500">
-              Setiap subfolder di dalam folder ini yang belum dijadwalkan akan otomatis muncul di
-              tab <strong>Inbox</strong> sidebar dan bisa langsung di-drag ke kalender.
+          <section className="py-5" aria-labelledby="settings-root-heading">
+            <h3 id="settings-root-heading" className="text-xs font-bold tracking-wide text-ink">
+              Root Folder Konten (Inbox Auto-Scan)
+            </h3>
+            <p className="mt-1 text-xs leading-relaxed text-ink-secondary">
+              Subfolder di dalam folder ini yang belum dijadwalkan akan otomatis muncul di tab Inbox
+              dan bisa langsung diseret ke kalender.
             </p>
 
             <div className="mt-3 flex items-center gap-2">
-              <div className="min-w-0 flex-1 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700">
+              <div className="min-w-0 flex-1 rounded-md border border-control bg-paper px-3 py-2 font-mono text-xs text-ink">
                 <span className="block truncate">
                   {draft.rootFolderPath || 'Belum memilih root folder'}
                 </span>
@@ -200,7 +231,7 @@ export function SettingsModal({
               <button
                 type="button"
                 onClick={handlePickRootFolder}
-                className="shrink-0 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-indigo-700"
+                className="shrink-0 rounded-md bg-ink px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-ink-secondary"
               >
                 Pilih Folder
               </button>
@@ -208,7 +239,7 @@ export function SettingsModal({
                 <button
                   type="button"
                   onClick={() => setDraft((prev) => ({ ...prev, rootFolderPath: '' }))}
-                  className="shrink-0 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-rose-50 hover:text-rose-600"
+                  className="shrink-0 rounded-md border border-control bg-ivory px-3 py-2 text-xs font-semibold text-[#991B1B] transition hover:bg-[#FEF2F2]"
                 >
                   Hapus
                 </button>
@@ -216,48 +247,117 @@ export function SettingsModal({
             </div>
           </section>
 
-          {/* 2. Platform Management */}
-          <section className="rounded-2xl border border-slate-200 bg-white p-4">
-            <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-700">
-              <Tag className="h-4 w-4 text-indigo-600" />
-              <span>Daftar Platform &amp; File Caption (.txt)</span>
-            </div>
-            <p className="mt-1 text-xs text-slate-500">
-              Chrono otomatis mencocokkan nama file <code className="font-mono">.txt</code> di
-              folder konten ke masing-masing platform di bawah ini.
+          {/* 2. Auto-Schedule Time Slots */}
+          <section className="py-5" aria-labelledby="settings-slots-heading">
+            <h3 id="settings-slots-heading" className="text-xs font-bold tracking-wide text-ink">
+              Slot Jam Jadwal Otomatis
+            </h3>
+            <p className="mt-1 text-xs leading-relaxed text-ink-secondary">
+              Chrono akan otomatis mengisi slot kosong terdekat sesuai jam rutin postingmu di bawah
+              ini (berlaku untuk tombol Auto di Inbox, Form Jadwal, dan drag ke kalender).
             </p>
 
-            {/* Existing Platforms */}
-            <div className="mt-3 space-y-2">
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              {draft.autoScheduleSlots.map((slot) => (
+                <div
+                  key={slot}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-control bg-paper px-2.5 py-1.5 font-mono text-xs font-bold text-ink"
+                >
+                  <Clock className="h-3.5 w-3.5 text-vermilion-text" aria-hidden="true" />
+                  <span>{slot}</span>
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveSlot(slot)}
+                    aria-label={`Hapus slot jam ${slot}`}
+                    className="ml-0.5 rounded p-0.5 text-ink-secondary transition hover:bg-linen hover:text-[#991B1B]"
+                  >
+                    <X className="h-3 w-3" aria-hidden="true" />
+                  </button>
+                </div>
+              ))}
+            </div>
+
+            <div className="mt-3 flex flex-wrap items-end gap-2">
+              <div>
+                <label
+                  htmlFor="new-auto-slot-time"
+                  className="mb-1 block text-[11px] font-semibold text-ink-secondary"
+                >
+                  Tambah jam rutin
+                </label>
+                <input
+                  id="new-auto-slot-time"
+                  type="time"
+                  value={newSlotTime}
+                  onChange={(e) => {
+                    setNewSlotTime(e.target.value)
+                    setSlotError('')
+                  }}
+                  className="rounded-md border border-control bg-ivory px-3 py-1.5 font-mono text-xs text-ink focus:border-ink"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={handleAddSlot}
+                className="inline-flex items-center gap-1 rounded-md bg-ink px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-ink-secondary"
+              >
+                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Tambah Slot</span>
+              </button>
+            </div>
+
+            {slotError && (
+              <p role="alert" className="mt-2 text-xs font-semibold text-[#991B1B]">
+                {slotError}
+              </p>
+            )}
+          </section>
+
+          {/* 3. Platform Management */}
+          <section className="py-5" aria-labelledby="settings-platforms-heading">
+            <h3
+              id="settings-platforms-heading"
+              className="text-xs font-bold tracking-wide text-ink"
+            >
+              Daftar Platform &amp; File Caption (.txt)
+            </h3>
+            <p className="mt-1 text-xs text-ink-secondary">
+              Chrono mencocokkan nama file <code className="font-mono">.txt</code> di folder konten
+              ke masing-masing platform di bawah ini.
+            </p>
+
+            {/* Hairline-divided Platform List */}
+            <div className="mt-3 divide-y divide-rule border-y border-rule">
               {draft.platforms.map((platform) => (
                 <div
                   key={platform.id}
-                  className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/50 px-3.5 py-2.5"
+                  className="flex items-center justify-between gap-3 py-2.5"
                 >
                   <div className="flex items-center gap-2.5">
                     <span
-                      className="h-3 w-3 shrink-0 rounded-full"
+                      aria-hidden="true"
+                      className="h-2.5 w-2.5 shrink-0 rounded-full"
                       style={{ backgroundColor: platform.color }}
                     />
-                    <span className="text-xs font-semibold text-slate-800">{platform.name}</span>
+                    <span className="text-xs font-semibold text-ink">{platform.name}</span>
                     {platform.isDefault && (
-                      <span className="rounded-md bg-slate-200/70 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
+                      <span className="rounded border border-rule bg-paper px-1.5 py-0.5 text-[10.5px] font-medium text-ink-secondary">
                         Default
                       </span>
                     )}
                   </div>
                   <div className="flex items-center gap-2">
-                    <span className="rounded-md border border-slate-200 bg-white px-2 py-0.5 font-mono text-[11px] text-slate-600">
+                    <span className="rounded border border-rule bg-paper px-2 py-0.5 font-mono text-[11px] text-ink">
                       {platform.captionFileName}
                     </span>
                     {!platform.isDefault && (
                       <button
                         type="button"
                         onClick={() => handleRemovePlatform(platform.id)}
-                        title="Hapus platform custom"
-                        className="rounded-lg p-1 text-slate-400 transition hover:bg-rose-50 hover:text-rose-600"
+                        aria-label={`Hapus platform ${platform.name}`}
+                        className="rounded p-1 text-[#991B1B] transition hover:bg-[#FEF2F2]"
                       >
-                        <Trash2 className="h-3.5 w-3.5" />
+                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                       </button>
                     )}
                   </div>
@@ -266,40 +366,59 @@ export function SettingsModal({
             </div>
 
             {/* Add Custom Platform */}
-            <div className="mt-4 rounded-xl border border-dashed border-slate-300 bg-slate-50/50 p-3.5">
-              <div className="text-xs font-semibold text-slate-700">Tambah Platform Custom</div>
-              <div className="mt-2.5 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                <input
-                  type="text"
-                  value={newPlatformName}
-                  onChange={(e) => handleNewNameChange(e.target.value)}
-                  placeholder="Nama platform (misal: Facebook)"
-                  className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-800 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-100"
-                />
-                <input
-                  type="text"
-                  value={newCaptionFile}
-                  onChange={(e) => setNewCaptionFile(e.target.value)}
-                  placeholder="File caption (misal: fb.txt)"
-                  className="rounded-xl border border-slate-200 bg-white px-3 py-2 font-mono text-xs text-slate-800 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-100"
-                />
+            <div className="mt-4 rounded-md border border-dashed border-control bg-paper/60 p-3.5">
+              <div className="text-xs font-bold text-ink">Tambah Platform Custom</div>
+              <div className="mt-2.5 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label
+                    htmlFor="custom-platform-name"
+                    className="mb-1 block text-[11px] font-semibold text-ink-secondary"
+                  >
+                    Nama platform
+                  </label>
+                  <input
+                    id="custom-platform-name"
+                    type="text"
+                    value={newPlatformName}
+                    onChange={(e) => handleNewNameChange(e.target.value)}
+                    placeholder="Contoh: Facebook"
+                    className="w-full rounded-md border border-control bg-ivory px-3 py-1.5 text-xs text-ink placeholder:text-ink-muted focus:border-ink"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="custom-platform-file"
+                    className="mb-1 block text-[11px] font-semibold text-ink-secondary"
+                  >
+                    Nama file caption
+                  </label>
+                  <input
+                    id="custom-platform-file"
+                    type="text"
+                    value={newCaptionFile}
+                    onChange={(e) => setNewCaptionFile(e.target.value)}
+                    placeholder="Contoh: fb.txt"
+                    className="w-full rounded-md border border-control bg-ivory px-3 py-1.5 font-mono text-xs text-ink placeholder:text-ink-muted focus:border-ink"
+                  />
+                </div>
               </div>
 
-              <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5">
-                  <span className="mr-1 text-[11px] font-medium text-slate-500">Warna:</span>
-                  {COLOR_PRESETS.map((color) => (
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5" role="group" aria-label="Pilih warna platform">
+                  <span className="mr-1 text-xs font-medium text-ink-secondary">Warna:</span>
+                  {COLOR_PRESETS.map((preset) => (
                     <button
-                      key={color}
+                      key={preset.hex}
                       type="button"
-                      onClick={() => setNewPlatformColor(color)}
+                      aria-pressed={newPlatformColor === preset.hex}
+                      aria-label={`Warna ${preset.name}`}
+                      onClick={() => setNewPlatformColor(preset.hex)}
                       className={`h-5 w-5 rounded-full transition ${
-                        newPlatformColor === color
-                          ? 'scale-110 ring-2 ring-indigo-500 ring-offset-2'
-                          : 'hover:scale-105'
+                        newPlatformColor === preset.hex
+                          ? 'ring-2 ring-ink ring-offset-2 ring-offset-paper'
+                          : 'hover:opacity-85'
                       }`}
-                      style={{ backgroundColor: color }}
-                      aria-label={`Pilih warna ${color}`}
+                      style={{ backgroundColor: preset.hex }}
                     />
                   ))}
                 </div>
@@ -307,56 +426,59 @@ export function SettingsModal({
                 <button
                   type="button"
                   onClick={handleAddCustomPlatform}
-                  className="inline-flex items-center gap-1 rounded-xl bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-slate-800"
+                  className="inline-flex items-center gap-1 rounded-md bg-ink px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-ink-secondary"
                 >
-                  <Plus className="h-3.5 w-3.5" />
+                  <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>Tambah</span>
                 </button>
               </div>
 
               {platformError && (
-                <p className="mt-2 text-[11px] font-medium text-rose-600">{platformError}</p>
+                <p role="alert" className="mt-2 text-xs font-semibold text-[#991B1B]">
+                  {platformError}
+                </p>
               )}
             </div>
           </section>
 
           {/* 3. Notifications & Windows Background */}
-          <section className="rounded-2xl border border-slate-200 bg-white p-4">
+          <section className="py-5" aria-labelledby="settings-notif-heading">
             <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-700">
-                <Bell className="h-4 w-4 text-indigo-600" />
-                <span>Pengingat &amp; Background Windows</span>
-              </div>
+              <h3 id="settings-notif-heading" className="text-xs font-bold tracking-wide text-ink">
+                Pengingat &amp; Background Windows
+              </h3>
               <button
                 type="button"
                 onClick={onTestNotification}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-700 transition hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-700"
+                className="inline-flex items-center gap-1.5 rounded-md border border-control bg-ivory px-2.5 py-1 text-xs font-semibold text-ink transition hover:bg-linen"
               >
-                <Send className="h-3 w-3" />
+                <Send className="h-3 w-3" aria-hidden="true" />
                 <span>Tes Notifikasi</span>
               </button>
             </div>
 
-            <div className="mt-3.5 space-y-3">
-              {/* Reminder minutes before */}
+            <div className="mt-3.5 space-y-4">
               <div>
-                <p className="mb-1.5 text-xs font-semibold text-slate-700">
-                  Ingatkan Sebelum Jam Posting
-                </p>
-                <div className="flex flex-wrap gap-1.5">
+                <p className="mb-1.5 text-xs font-semibold text-ink">Ingatkan Sebelum Jam Posting</p>
+                <div
+                  className="flex flex-wrap gap-1.5"
+                  role="group"
+                  aria-label="Waktu pengingat sebelum jadwal"
+                >
                   {REMINDER_OPTIONS.map((opt) => {
                     const active = draft.reminderMinutesBefore === opt.value
                     return (
                       <button
                         key={opt.value}
                         type="button"
+                        aria-pressed={active}
                         onClick={() =>
                           setDraft((prev) => ({ ...prev, reminderMinutesBefore: opt.value }))
                         }
-                        className={`rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition ${
+                        className={`rounded-md border px-2.5 py-1.5 text-xs font-semibold transition ${
                           active
-                            ? 'border-indigo-600 bg-indigo-600 text-white shadow-sm'
-                            : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                            ? 'border-ink bg-ink text-white'
+                            : 'border-control bg-ivory text-ink hover:bg-linen'
                         }`}
                       >
                         {opt.label}
@@ -366,65 +488,73 @@ export function SettingsModal({
                 </div>
               </div>
 
-              {/* Toggles */}
-              <div className="space-y-2 pt-1">
-                <label className="flex cursor-pointer items-center justify-between rounded-xl border border-slate-200 bg-slate-50/50 px-3.5 py-2.5">
+              <div className="divide-y divide-rule border-y border-rule">
+                <label
+                  htmlFor="setting-remind-ontime"
+                  className="flex items-center justify-between gap-4 py-3"
+                >
                   <div>
-                    <div className="text-xs font-semibold text-slate-800">
+                    <div className="text-xs font-semibold text-ink">
                       Ingatkan tepat saat jam posting tiba
                     </div>
-                    <div className="text-[11px] text-slate-500">
+                    <div className="text-xs text-ink-secondary">
                       Notifikasi Windows muncul saat waktu tayang dimulai
                     </div>
                   </div>
                   <input
+                    id="setting-remind-ontime"
                     type="checkbox"
                     checked={draft.remindOnTime}
                     onChange={(e) =>
                       setDraft((prev) => ({ ...prev, remindOnTime: e.target.checked }))
                     }
-                    className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                    className="h-4 w-4 rounded border-control accent-vermilion"
                   />
                 </label>
 
-                <label className="flex cursor-pointer items-center justify-between rounded-xl border border-slate-200 bg-slate-50/50 px-3.5 py-2.5">
-                  <div className="flex items-center gap-2.5">
-                    <Monitor className="h-4 w-4 text-slate-500" />
-                    <div>
-                      <div className="text-xs font-semibold text-slate-800">
-                        Minimize ke System Tray saat ditutup
-                      </div>
-                      <div className="text-[11px] text-slate-500">
-                        Chrono tetap berjalan ringan di background agar pengingat tetap aktif
-                      </div>
+                <label
+                  htmlFor="setting-minimize-tray"
+                  className="flex items-center justify-between gap-4 py-3"
+                >
+                  <div>
+                    <div className="text-xs font-semibold text-ink">
+                      Minimize ke System Tray saat jendela ditutup
+                    </div>
+                    <div className="text-xs text-ink-secondary">
+                      Chrono tetap aktif di background agar pengingat jadwal terus berjalan
                     </div>
                   </div>
                   <input
+                    id="setting-minimize-tray"
                     type="checkbox"
                     checked={draft.minimizeToTray}
                     onChange={(e) =>
                       setDraft((prev) => ({ ...prev, minimizeToTray: e.target.checked }))
                     }
-                    className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                    className="h-4 w-4 rounded border-control accent-vermilion"
                   />
                 </label>
 
-                <label className="flex cursor-pointer items-center justify-between rounded-xl border border-slate-200 bg-slate-50/50 px-3.5 py-2.5">
+                <label
+                  htmlFor="setting-autostart-win"
+                  className="flex items-center justify-between gap-4 py-3"
+                >
                   <div>
-                    <div className="text-xs font-semibold text-slate-800">
+                    <div className="text-xs font-semibold text-ink">
                       Jalankan otomatis saat Windows menyala
                     </div>
-                    <div className="text-[11px] text-slate-500">
-                      Aktif di versi installer/portable (.exe) dan langsung masuk ke tray
+                    <div className="text-xs text-ink-secondary">
+                      Aktif pada versi aplikasi terpasang (.exe) dan langsung masuk ke tray
                     </div>
                   </div>
                   <input
+                    id="setting-autostart-win"
                     type="checkbox"
                     checked={draft.autoStartWindows}
                     onChange={(e) =>
                       setDraft((prev) => ({ ...prev, autoStartWindows: e.target.checked }))
                     }
-                    className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                    className="h-4 w-4 rounded border-control accent-vermilion"
                   />
                 </label>
               </div>
@@ -432,22 +562,22 @@ export function SettingsModal({
           </section>
 
           {/* Footer */}
-          <div className="flex items-center justify-end gap-2 border-t border-slate-100 pt-4">
+          <footer className="flex items-center justify-end gap-2 py-4">
             <button
               type="button"
               onClick={onClose}
-              className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
+              className="rounded-md border border-control bg-ivory px-4 py-2 text-xs font-semibold text-ink transition hover:bg-linen"
             >
               Batal
             </button>
             <button
               type="submit"
               disabled={saving}
-              className="rounded-xl bg-indigo-600 px-5 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-indigo-700 disabled:opacity-50"
+              className="rounded-md bg-vermilion px-5 py-2 text-xs font-semibold text-white transition hover:bg-vermilion-hover disabled:opacity-50"
             >
               {saving ? 'Menyimpan...' : 'Simpan Pengaturan'}
             </button>
-          </div>
+          </footer>
         </form>
       </div>
     </div>

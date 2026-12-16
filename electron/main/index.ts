@@ -58,7 +58,7 @@ const createWindow = (): void => {
     minHeight: 680,
     show: false,
     title: 'Chrono',
-    backgroundColor: '#F8FAFC',
+    backgroundColor: '#F5F2EB',
     icon: getAppIcon(),
     autoHideMenuBar: true,
     webPreferences: {
@@ -72,6 +72,28 @@ const createWindow = (): void => {
   mainWindow.once('ready-to-show', () => {
     if (!startHidden) {
       mainWindow?.show()
+    }
+  })
+
+  // Reliable zoom shortcuts on Windows (Ctrl+=, Ctrl++, Ctrl+NumpadAdd, Ctrl+-, Ctrl+0)
+  mainWindow.webContents.on('before-input-event', (event, input) => {
+    if (input.type !== 'keyDown' || !(input.control || input.meta) || input.alt) return
+
+    const wc = mainWindow?.webContents
+    if (!wc) return
+
+    const key = input.key
+    const code = input.code
+
+    if (key === '+' || key === '=' || code === 'Equal' || code === 'NumpadAdd') {
+      event.preventDefault()
+      wc.setZoomLevel(Math.min(wc.getZoomLevel() + 0.5, 4))
+    } else if (key === '-' || key === '_' || code === 'Minus' || code === 'NumpadSubtract') {
+      event.preventDefault()
+      wc.setZoomLevel(Math.max(wc.getZoomLevel() - 0.5, -4))
+    } else if (key === '0' || code === 'Digit0' || code === 'Numpad0') {
+      event.preventDefault()
+      wc.setZoomLevel(0)
     }
   })
 

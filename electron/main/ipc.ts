@@ -1,5 +1,6 @@
 import { BrowserWindow, app, clipboard, dialog, ipcMain, shell } from 'electron'
 import fs from 'fs'
+import path from 'path'
 import { AppSettings, ContentPost } from '../../src/types'
 import {
   checkPostFiles,
@@ -112,7 +113,7 @@ export const registerIpcHandlers = (
 
   ipcMain.handle('settings:testNotification', () => {
     sendNativeNotification(
-      'Tes Notifikasi — Chrono',
+      'Tes Notifikasi: Chrono',
       'Pengingat jadwal posting kamu aktif dan siap bekerja!',
       () => {
         const win = getMainWindow()
@@ -199,4 +200,30 @@ export const registerIpcHandlers = (
     clipboard.writeText(text || '')
     return true
   })
+
+  ipcMain.handle(
+    'media:saveThumbnailFromDataUrl',
+    (_event, payload: { postId: string; folderPath?: string; dataUrl: string }) => {
+      const match = /^data:image\/(jpeg|jpg|png|webp);base64,(.+)$/.exec(payload.dataUrl)
+      if (!match) return null
+
+      const ext = match[1] === 'png' ? 'png' : match[1] === 'webp' ? 'webp' : 'jpg'
+      const buffer = Buffer.from(match[2], 'base64')
+
+      let targetDir = payload.folderPath
+      let fileName = `thumbnail.${ext}`
+
+      if (!targetDir || !fs.existsSync(targetDir)) {
+        targetDir = path.join(app.getPath('userData'), 'data', 'thumbnails')
+        if (!fs.existsSync(targetDir)) {
+          fs.mkdirSync(targetDir, { recursive: true })
+        }
+        fileName = `${payload.postId}.${ext}`
+      }
+
+      const targetPath = path.join(targetDir, fileName)
+      fs.writeFileSync(targetPath, buffer)
+      return targetPath
+    }
+  )
 }

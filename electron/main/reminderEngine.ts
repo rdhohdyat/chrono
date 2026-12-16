@@ -56,7 +56,7 @@ export const startReminderEngine = (
         if (nowMs >= beforeMs && nowMs < scheduledMs) {
           sendNativeNotification(
             `Pengingat ${settings.reminderMinutesBefore} Menit Lagi`,
-            `${post.title} (${platformLabel}) — Jam ${formatTime(post.scheduledAt)}`,
+            `${post.title} (${platformLabel}), jam ${formatTime(post.scheduledAt)}`,
             () => onOpenPost(post.id)
           )
           post.remindedBefore = true
@@ -70,7 +70,7 @@ export const startReminderEngine = (
         if (nowMs >= scheduledMs && nowMs <= windowEndMs) {
           sendNativeNotification(
             'Waktunya Posting Sekarang!',
-            `${post.title} (${platformLabel}) — Klik untuk buka video & copy caption`,
+            `${post.title} (${platformLabel}). Klik untuk buka video dan salin caption.`,
             () => onOpenPost(post.id)
           )
           post.remindedOnTime = true

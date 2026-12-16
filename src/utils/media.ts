@@ -55,31 +55,34 @@ export const isTodayIso = (iso: string): boolean => {
 
 export const getStatusMeta = (
   status: PostStatus
-): { label: string; bg: string; text: string; border: string; dot: string } => {
+): { label: string; short: string; bg: string; text: string; border: string; dot: string } => {
   switch (status) {
     case 'posted':
       return {
         label: 'Posted',
-        bg: 'bg-emerald-50',
-        text: 'text-emerald-700',
-        border: 'border-emerald-200',
-        dot: '#10B981'
+        short: 'Selesai',
+        bg: 'bg-[#EAF7EE]',
+        text: 'text-[#166534]',
+        border: 'border-[#9AD0AC]',
+        dot: '#166534'
       }
     case 'ready':
       return {
         label: 'Ready',
-        bg: 'bg-indigo-50',
-        text: 'text-indigo-700',
-        border: 'border-indigo-200',
-        dot: '#4F46E5'
+        short: 'Siap',
+        bg: 'bg-[#EEF4FA]',
+        text: 'text-[#1E3A5F]',
+        border: 'border-[#AFC6DE]',
+        dot: '#1E3A5F'
       }
     default:
       return {
         label: 'Draft',
-        bg: 'bg-amber-50',
-        text: 'text-amber-700',
-        border: 'border-amber-200',
-        dot: '#F59E0B'
+        short: 'Draft',
+        bg: 'bg-[#FEF9C3]',
+        text: 'text-[#854D0E]',
+        border: 'border-[#E2C86B]',
+        dot: '#854D0E'
       }
   }
 }
@@ -138,4 +141,103 @@ export const getEnabledPlatformIds = (
   platforms: PlatformConfig[]
 ): string[] => {
   return platforms.filter((p) => post.platforms[p.id]?.enabled).map((p) => p.id)
+}
+
+const parseSlotTime = (slot: string): { hours: number; minutes: number } | null => {
+  const match = /^(\d{1,2}):(\d{2})$/.exec(slot.trim())
+  if (!match) return null
+  const hours = Number(match[1])
+  const minutes = Number(match[2])
+  if (hours < 0 || hours > 23 || minutes < 0 || minutes > 59) return null
+  return { hours, minutes }
+}
+
+export const normalizeSlots = (slots: string[]): string[] => {
+  const valid = slots
+    .map((s) => parseSlotTime(s))
+    .filter((t): t is { hours: number; minutes: number } => Boolean(t))
+    .map((t) => `${String(t.hours).padStart(2, '0')}:${String(t.minutes).padStart(2, '0')}`)
+  const unique = Array.from(new Set(valid)).sort()
+  return unique.length > 0 ? unique : ['14:00', '18:00']
+}
+
+const isSlotOccupied = (candidateMs: number, occupiedTimestamps: number[]): boolean => {
+  // Treat a slot as taken if another post sits within 30 minutes of it
+  const thresholdMs = 30 * 60 * 1000
+  return occupiedTimestamps.some((ts) => Math.abs(ts - candidateMs) < thresholdMs)
+}
+
+export const findNextAvailableSlots = (
+  existingPosts: ContentPost[],
+  slots: string[],
+  count = 1,
+  fromDate: Date = new Date()
+): Date[] => {
+  const sortedSlots = normalizeSlots(slots)
+  const occupied = existingPosts
+    .map((p) => new Date(p.scheduledAt).getTime())
+    .filter((ms) => !Number.isNaN(ms))
+
+  const minMs = fromDate.getTime() + 5 * 60 * 1000
+  const results: Date[] = []
+
+  const cursorDay = new Date(fromDate)
+  cursorDay.setHours(0, 0, 0, 0)
+
+  // Search up to 365 days ahead
+  for (let dayOffset = 0; dayOffset < 365 && results.length < count; dayOffset++) {
+    const day = new Date(cursorDay)
+    day.setDate(cursorDay.getDate() + dayOffset)
+
+    for (const slot of sortedSlots) {
+      if (results.length >= count) break
+      const parsed = parseSlotTime(slot)
+      if (!parsed) continue
+
+      const candidate = new Date(day)
+      candidate.setHours(parsed.hours, parsed.minutes, 0, 0)
+      const candidateMs = candidate.getTime()
+
+      if (candidateMs < minMs) continue
+      if (isSlotOccupied(candidateMs, occupied)) continue
+
+      results.push(candidate)
+      occupied.push(candidateMs)
+    }
+  }
+
+  return results
+}
+
+export const findBestSlotOnDate = (
+  targetDate: Date,
+  existingPosts: ContentPost[],
+  slots: string[]
+): Date => {
+  const sortedSlots = normalizeSlots(slots)
+  const occupied = existingPosts
+    .map((p) => new Date(p.scheduledAt).getTime())
+    .filter((ms) => !Number.isNaN(ms))
+
+  const nowMs = Date.now()
+
+  for (const slot of sortedSlots) {
+    const parsed = parseSlotTime(slot)
+    if (!parsed) continue
+    const candidate = new Date(targetDate)
+    candidate.setHours(parsed.hours, parsed.minutes, 0, 0)
+    const candidateMs = candidate.getTime()
+
+    // If clicking today, prefer future slots first
+    if (isSameDay(candidate, new Date()) && candidateMs < nowMs) continue
+    if (!isSlotOccupied(candidateMs, occupied)) {
+      return candidate
+    }
+  }
+
+  // Fallback to first configured slot on that date
+  const fallback = parseSlotTime(sortedSlots[0]) || { hours: 14, minutes: 0 }
+  const result = new Date(targetDate)
+  result.setHours(fallback.hours, fallback.minutes, 0, 0)
+  return result
 }

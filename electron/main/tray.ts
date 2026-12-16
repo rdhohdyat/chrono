@@ -35,26 +35,30 @@ const createFallbackIcon = (): NativeImage => {
         (x >= 8 && x <= 12 && y >= 22 && y <= 24)
 
       if (isPin || isHeader) {
-        raw[idx] = 79
-        raw[idx + 1] = 70
-        raw[idx + 2] = 229
+        // Studio Vermilion (#B53820)
+        raw[idx] = 181
+        raw[idx + 1] = 56
+        raw[idx + 2] = 32
         raw[idx + 3] = 255
       } else if (isInnerWhite) {
         if (isDot) {
-          raw[idx] = 99
-          raw[idx + 1] = 102
-          raw[idx + 2] = 241
+          // Deep Charcoal (#1C1917)
+          raw[idx] = 28
+          raw[idx + 1] = 25
+          raw[idx + 2] = 23
           raw[idx + 3] = 255
         } else {
+          // Warm Ivory (#FFFDF9)
           raw[idx] = 255
-          raw[idx + 1] = 255
-          raw[idx + 2] = 255
+          raw[idx + 1] = 253
+          raw[idx + 2] = 249
           raw[idx + 3] = 255
         }
       } else if (inOuter && !isCornerCut) {
-        raw[idx] = 79
-        raw[idx + 1] = 70
-        raw[idx + 2] = 229
+        // Studio Vermilion border (#B53820)
+        raw[idx] = 181
+        raw[idx + 1] = 56
+        raw[idx + 2] = 32
         raw[idx + 3] = 255
       } else {
         raw[idx] = 0
@@ -149,8 +153,8 @@ export const refreshSystemTrayMenu = (): void => {
 
   tray.setToolTip(
     todayPending.length > 0
-      ? `Chrono — ${todayPending.length} jadwal belum dipost hari ini`
-      : 'Chrono — Pengingat Jadwal Konten'
+      ? `Chrono: ${todayPending.length} jadwal belum dipost hari ini`
+      : 'Chrono: Pengingat Jadwal Konten'
   )
 
   const template: MenuItemConstructorOptions[] = [
@@ -174,7 +178,7 @@ export const refreshSystemTrayMenu = (): void => {
     for (const post of todayPending.slice(0, 5)) {
       const shortTitle = post.title.length > 32 ? `${post.title.slice(0, 32)}…` : post.title
       template.push({
-        label: `  ${formatTime(post.scheduledAt)} — ${shortTitle}`,
+        label: `  ${formatTime(post.scheduledAt)} | ${shortTitle}`,
         click: () => onOpenPost(post.id)
       })
     }
