@@ -1,6 +1,5 @@
 import {
   Bell,
-  CalendarClock,
   FileText,
   Film,
   FolderSearch,
@@ -8,7 +7,8 @@ import {
   Trash2,
   X
 } from 'lucide-react'
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
+import { useFocusTrap } from '../../hooks/useFocusTrap'
 import {
   ContentPost,
   DetectedPlatformCaption,
@@ -34,17 +34,17 @@ const STATUS_CHOICES: Array<{ value: PostStatus; label: string; activeClass: str
   {
     value: 'draft',
     label: 'Draft',
-    activeClass: 'border-amber-400 bg-amber-50 text-amber-800'
+    activeClass: 'border-[#E2C86B] bg-[#FEF9C3] text-[#854D0E]'
   },
   {
     value: 'ready',
     label: 'Ready',
-    activeClass: 'border-indigo-500 bg-indigo-50 text-indigo-800'
+    activeClass: 'border-[#AFC6DE] bg-[#EEF4FA] text-[#1E3A5F]'
   },
   {
     value: 'posted',
     label: 'Posted',
-    activeClass: 'border-emerald-500 bg-emerald-50 text-emerald-800'
+    activeClass: 'border-[#9AD0AC] bg-[#EAF7EE] text-[#166534]'
   }
 ]
 
@@ -64,8 +64,8 @@ export function PostFormModal({
   const [selectedPlatforms, setSelectedPlatforms] = useState<Record<string, boolean>>({})
   const [reminderEnabled, setReminderEnabled] = useState(true)
   const [notes, setNotes] = useState('')
+  const [formError, setFormError] = useState('')
 
-  // Local media paths & detected captions from scanned folder
   const [folderPath, setFolderPath] = useState<string | undefined>(undefined)
   const [videoPath, setVideoPath] = useState<string | undefined>(undefined)
   const [thumbnailPath, setThumbnailPath] = useState<string | undefined>(undefined)
@@ -75,6 +75,9 @@ export function PostFormModal({
 
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [saving, setSaving] = useState(false)
+  const modalRef = useRef<HTMLDivElement | null>(null)
+
+  useFocusTrap(modalRef, isOpen, onClose)
 
   const applyScannedFolder = (scanned: ScannedFolderData, replaceTitleIfEmpty: boolean): void => {
     setFolderPath(scanned.folderPath)
@@ -106,6 +109,7 @@ export function PostFormModal({
 
     setConfirmDelete(false)
     setSaving(false)
+    setFormError('')
     setDetectedCaptions({})
 
     if (editingPost) {
@@ -184,7 +188,15 @@ export function PostFormModal({
 
   const handleSubmit = async (e: React.FormEvent): Promise<void> => {
     e.preventDefault()
-    if (!title.trim() || !scheduledAtInput) return
+    if (!title.trim()) {
+      setFormError('Judul konten wajib diisi.')
+      return
+    }
+    if (!scheduledAtInput) {
+      setFormError('Tanggal dan jam posting wajib diisi.')
+      return
+    }
+    setFormError('')
 
     setSaving(true)
     try {
@@ -244,61 +256,74 @@ export function PostFormModal({
   const detectedCaptionPlatformIds = Object.keys(detectedCaptions)
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/35 p-4 backdrop-blur-[2px]">
-      <div className="flex max-h-[90vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-modal">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#1C1917]/35 p-4"
+      onClick={onClose}
+    >
+      <div
+        ref={modalRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="post-modal-title"
+        onClick={(e) => e.stopPropagation()}
+        className="flex max-h-[90vh] w-full max-w-xl flex-col overflow-hidden rounded-lg border border-control bg-ivory shadow-floating"
+      >
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600">
-              <CalendarClock className="h-4 w-4" />
-            </div>
-            <div>
-              <h2 className="text-base font-bold text-slate-900">
-                {editingPost ? 'Edit Jadwal Konten' : 'Tambah Jadwal Baru'}
-              </h2>
-              <p className="text-xs text-slate-500">
-                Import dari folder lokal atau pilih file video &amp; thumbnail manual.
-              </p>
-            </div>
+        <header className="flex items-center justify-between border-b border-rule px-6 py-4">
+          <div>
+            <h2 id="post-modal-title" className="font-display text-lg font-bold text-ink">
+              {editingPost ? 'Edit Jadwal Konten' : 'Tambah Jadwal Baru'}
+            </h2>
+            <p className="mt-0.5 text-xs text-ink-secondary">
+              Hubungkan folder konten lokal atau pilih file video dan thumbnail secara manual.
+            </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-100 hover:text-slate-600"
+            aria-label="Tutup dialog jadwal"
+            className="flex h-8 w-8 items-center justify-center rounded-md border border-control bg-ivory text-ink transition hover:bg-linen"
           >
-            <X className="h-4 w-4" />
+            <X className="h-4 w-4" aria-hidden="true" />
           </button>
-        </div>
+        </header>
 
         {/* Form Body */}
-        <form onSubmit={handleSubmit} className="flex-1 space-y-4 overflow-y-auto px-6 py-5">
-          {/* Quick Folder Auto-Scan Banner */}
-          <div className="rounded-xl border border-indigo-200/80 bg-indigo-50/50 p-3.5">
+        <form onSubmit={handleSubmit} noValidate className="flex-1 space-y-5 overflow-y-auto px-6 py-5">
+          {formError && (
+            <div
+              role="alert"
+              className="rounded-md border border-[#E5A3A3] bg-[#FEF2F2] px-3.5 py-2.5 text-xs font-semibold text-[#991B1B]"
+            >
+              {formError}
+            </div>
+          )}
+
+          {/* Folder Auto-Scan Strip */}
+          <div className="border-b border-rule pb-4">
             <div className="flex items-center justify-between gap-3">
               <div className="min-w-0">
-                <div className="text-xs font-semibold text-indigo-950">
-                  Auto-Deteksi dari Folder Konten
-                </div>
-                <p className="mt-0.5 truncate text-[11px] text-indigo-700/80">
+                <div className="text-xs font-bold text-ink">Auto-Deteksi dari Folder Konten</div>
+                <p className="mt-0.5 truncate text-xs text-ink-secondary">
                   {folderPath
                     ? folderPath
-                    : 'Pilih 1 folder konten untuk deteksi otomatis video, thumbnail, & tiktok.txt / ig.txt / yt.txt'}
+                    : 'Pilih 1 folder berisi video, thumbnail, dan file caption (.txt).'}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={handlePickFolder}
-                className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-indigo-600 px-3 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-indigo-700"
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-ink bg-ink px-3 py-2 text-xs font-semibold text-white transition hover:bg-ink-secondary"
               >
-                <FolderSearch className="h-3.5 w-3.5" />
+                <FolderSearch className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>{folderPath ? 'Ganti Folder' : 'Pilih Folder'}</span>
               </button>
             </div>
 
             {detectedCaptionPlatformIds.length > 0 && (
-              <div className="mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-indigo-200/60 pt-2">
-                <span className="inline-flex items-center gap-1 text-[10.5px] font-semibold text-indigo-700">
-                  <FileText className="h-3 w-3" />
+              <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                <span className="inline-flex items-center gap-1 text-xs font-medium text-ink-secondary">
+                  <FileText className="h-3.5 w-3.5" aria-hidden="true" />
                   Caption terdeteksi:
                 </span>
                 {detectedCaptionPlatformIds.map((id) => {
@@ -306,7 +331,7 @@ export function PostFormModal({
                   return (
                     <span
                       key={id}
-                      className="rounded-md bg-white px-2 py-0.5 font-mono text-[10.5px] font-medium text-indigo-800 shadow-soft"
+                      className="rounded border border-rule bg-paper px-2 py-0.5 font-mono text-[11px] font-medium text-ink"
                     >
                       {getFileName(cap.captionFilePath)}
                     </span>
@@ -318,49 +343,57 @@ export function PostFormModal({
 
           {/* Title */}
           <div>
-            <label className="mb-1.5 block text-xs font-semibold text-slate-700">
-              Judul Konten <span className="text-rose-500">*</span>
+            <label htmlFor="post-title-input" className="mb-1.5 block text-xs font-bold text-ink">
+              Judul Konten <span className="text-vermilion-text">*</span>
             </label>
             <input
+              id="post-title-input"
               type="text"
               required
-              autoFocus
               value={title}
-              onChange={(e) => setTitle(e.target.value)}
+              onChange={(e) => {
+                setTitle(e.target.value)
+                if (formError) setFormError('')
+              }}
               placeholder="Contoh: Tips Editing Cepat di CapCut"
-              className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-100"
+              className="w-full rounded-md border border-control bg-ivory px-3 py-2 text-sm text-ink placeholder:text-ink-muted focus:border-ink"
             />
           </div>
 
           {/* Date & Time + Status */}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
-              <label className="mb-1.5 block text-xs font-semibold text-slate-700">
-                Tanggal &amp; Jam Post <span className="text-rose-500">*</span>
+              <label
+                htmlFor="post-schedule-input"
+                className="mb-1.5 block text-xs font-bold text-ink"
+              >
+                Tanggal &amp; Jam Post <span className="text-vermilion-text">*</span>
               </label>
               <input
+                id="post-schedule-input"
                 type="datetime-local"
                 required
                 value={scheduledAtInput}
                 onChange={(e) => setScheduledAtInput(e.target.value)}
-                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm tabular-nums text-slate-900 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-100"
+                className="w-full rounded-md border border-control bg-ivory px-3 py-2 font-mono text-sm tabular-nums text-ink focus:border-ink"
               />
             </div>
 
             <div>
-              <label className="mb-1.5 block text-xs font-semibold text-slate-700">Status</label>
-              <div className="grid grid-cols-3 gap-1.5">
+              <span className="mb-1.5 block text-xs font-bold text-ink">Status</span>
+              <div className="grid grid-cols-3 gap-1.5" role="group" aria-label="Pilih status">
                 {STATUS_CHOICES.map((opt) => {
                   const active = status === opt.value
                   return (
                     <button
                       key={opt.value}
                       type="button"
+                      aria-pressed={active}
                       onClick={() => setStatus(opt.value)}
-                      className={`rounded-xl border px-2 py-2 text-xs font-semibold transition ${
+                      className={`rounded-md border px-2 py-2 text-xs font-semibold transition ${
                         active
                           ? opt.activeClass
-                          : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                          : 'border-control bg-ivory text-ink hover:bg-linen'
                       }`}
                     >
                       {opt.label}
@@ -371,49 +404,47 @@ export function PostFormModal({
             </div>
           </div>
 
-          {/* Manual Local Media Pickers */}
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            {/* Video File */}
-            <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-3">
+          {/* Local Media File Pickers */}
+          <div className="grid grid-cols-1 gap-4 border-y border-rule py-4 sm:grid-cols-2">
+            <div>
               <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700">
-                  <Film className="h-3.5 w-3.5 text-indigo-500" />
+                <span className="inline-flex items-center gap-1.5 text-xs font-bold text-ink">
+                  <Film className="h-3.5 w-3.5 text-ink-secondary" aria-hidden="true" />
                   Video Lokal
                 </span>
                 {videoPath && (
                   <button
                     type="button"
                     onClick={() => setVideoPath(undefined)}
-                    className="text-[11px] font-medium text-slate-400 hover:text-rose-600"
+                    className="text-xs font-semibold text-[#991B1B] hover:underline"
                   >
                     Hapus
                   </button>
                 )}
               </div>
-              <p className="mt-1 truncate text-[11px] text-slate-500">
+              <p className="mt-1 truncate font-mono text-[11px] text-ink-secondary">
                 {videoPath ? getFileName(videoPath) : 'Belum dipilih'}
               </p>
               <button
                 type="button"
                 onClick={handlePickVideo}
-                className="mt-2 w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
+                className="mt-2 w-full rounded-md border border-control bg-ivory px-2.5 py-1.5 text-xs font-semibold text-ink transition hover:bg-linen"
               >
-                {videoPath ? 'Ganti Video' : 'Pilih File Video'}
+                {videoPath ? 'Ganti File Video' : 'Pilih File Video'}
               </button>
             </div>
 
-            {/* Thumbnail File */}
-            <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-3">
+            <div>
               <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700">
-                  <ImageIcon className="h-3.5 w-3.5 text-indigo-500" />
+                <span className="inline-flex items-center gap-1.5 text-xs font-bold text-ink">
+                  <ImageIcon className="h-3.5 w-3.5 text-ink-secondary" aria-hidden="true" />
                   Thumbnail
                 </span>
                 {thumbnailPath && (
                   <button
                     type="button"
                     onClick={() => setThumbnailPath(undefined)}
-                    className="text-[11px] font-medium text-slate-400 hover:text-rose-600"
+                    className="text-xs font-semibold text-[#991B1B] hover:underline"
                   >
                     Hapus
                   </button>
@@ -423,18 +454,20 @@ export function PostFormModal({
                 {thumbnailPath && (
                   <img
                     src={toMediaUrl(thumbnailPath)}
-                    alt="Thumbnail"
-                    className="h-7 w-7 shrink-0 rounded border border-slate-200 object-cover"
+                    alt="Preview thumbnail terpilih"
+                    width={28}
+                    height={28}
+                    className="h-7 w-7 shrink-0 rounded border border-rule object-cover"
                   />
                 )}
-                <p className="truncate text-[11px] text-slate-500">
+                <p className="truncate font-mono text-[11px] text-ink-secondary">
                   {thumbnailPath ? getFileName(thumbnailPath) : 'Belum dipilih'}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={handlePickThumbnail}
-                className="mt-2 w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
+                className="mt-2 w-full rounded-md border border-control bg-ivory px-2.5 py-1.5 text-xs font-semibold text-ink transition hover:bg-linen"
               >
                 {thumbnailPath ? 'Ganti Thumbnail' : 'Pilih Thumbnail'}
               </button>
@@ -443,26 +476,26 @@ export function PostFormModal({
 
           {/* Platforms */}
           <div>
-            <label className="mb-1.5 block text-xs font-semibold text-slate-700">
-              Target Platform (Multi-Platform)
-            </label>
-            <div className="flex flex-wrap gap-2">
+            <span className="mb-1.5 block text-xs font-bold text-ink">Target Platform</span>
+            <div className="flex flex-wrap gap-2" role="group" aria-label="Pilih target platform">
               {platforms.map((platform) => {
                 const active = Boolean(selectedPlatforms[platform.id])
                 return (
                   <button
                     key={platform.id}
                     type="button"
+                    aria-pressed={active}
                     onClick={() => togglePlatform(platform.id)}
-                    className={`inline-flex items-center gap-2 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+                    className={`inline-flex items-center gap-2 rounded-md border px-3 py-1.5 text-xs font-semibold transition ${
                       active
-                        ? 'border-indigo-500 bg-indigo-50/70 text-slate-900 shadow-soft'
-                        : 'border-slate-200 bg-white text-slate-500 hover:bg-slate-50'
+                        ? 'border-ink bg-ink text-white'
+                        : 'border-control bg-ivory text-ink hover:bg-linen'
                     }`}
                   >
                     <span
+                      aria-hidden="true"
                       className="h-2.5 w-2.5 rounded-full"
-                      style={{ backgroundColor: platform.color }}
+                      style={{ backgroundColor: active ? '#FFFFFF' : platform.color }}
                     />
                     <span>{platform.name}</span>
                   </button>
@@ -473,39 +506,44 @@ export function PostFormModal({
 
           {/* Notes */}
           <div>
-            <label className="mb-1.5 block text-xs font-semibold text-slate-700">
-              Catatan Singkat <span className="font-normal text-slate-400">(Opsional)</span>
+            <label htmlFor="post-notes-input" className="mb-1.5 block text-xs font-bold text-ink">
+              Catatan Singkat <span className="font-normal text-ink-secondary">(Opsional)</span>
             </label>
             <textarea
+              id="post-notes-input"
               rows={2}
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
-              placeholder="Misal: pakai sound trending X, pin komentar CTA..."
-              className="w-full resize-none rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm text-slate-800 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-100"
+              placeholder="Misal: pakai sound tertentu atau pin komentar CTA"
+              className="w-full resize-none rounded-md border border-control bg-ivory px-3 py-2 text-sm text-ink placeholder:text-ink-muted focus:border-ink"
             />
           </div>
 
-          {/* Reminder Toggle */}
-          <label className="flex cursor-pointer items-center justify-between rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5">
+          {/* Reminder Checkbox */}
+          <label
+            htmlFor="post-reminder-checkbox"
+            className="flex items-center justify-between border-t border-rule pt-4"
+          >
             <div className="flex items-center gap-2.5">
-              <Bell className="h-4 w-4 text-indigo-600" />
+              <Bell className="h-4 w-4 text-ink-secondary" aria-hidden="true" />
               <div>
-                <div className="text-xs font-semibold text-slate-800">Notifikasi Pengingat</div>
-                <div className="text-[11px] text-slate-500">
-                  Ingatkan 15 menit sebelum dan tepat saat jam posting
+                <div className="text-xs font-bold text-ink">Notifikasi Pengingat</div>
+                <div className="text-xs text-ink-secondary">
+                  Kirim pengingat Windows sebelum dan tepat saat jam posting
                 </div>
               </div>
             </div>
             <input
+              id="post-reminder-checkbox"
               type="checkbox"
               checked={reminderEnabled}
               onChange={(e) => setReminderEnabled(e.target.checked)}
-              className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+              className="h-4 w-4 rounded border-control accent-vermilion"
             />
           </label>
 
           {/* Footer Actions */}
-          <div className="flex items-center justify-between border-t border-slate-100 pt-4">
+          <footer className="flex items-center justify-between border-t border-rule pt-4">
             {editingPost && onDelete ? (
               confirmDelete ? (
                 <div className="flex items-center gap-2">
@@ -513,14 +551,14 @@ export function PostFormModal({
                     type="button"
                     disabled={saving}
                     onClick={handleDelete}
-                    className="rounded-xl bg-rose-600 px-3 py-2 text-xs font-semibold text-white transition hover:bg-rose-700"
+                    className="rounded-md bg-[#991B1B] px-3 py-2 text-xs font-semibold text-white transition hover:bg-[#7F1D1D]"
                   >
                     Ya, Hapus
                   </button>
                   <button
                     type="button"
                     onClick={() => setConfirmDelete(false)}
-                    className="rounded-xl border border-slate-200 px-3 py-2 text-xs font-medium text-slate-600 hover:bg-slate-50"
+                    className="rounded-md border border-control bg-ivory px-3 py-2 text-xs font-semibold text-ink hover:bg-linen"
                   >
                     Batal
                   </button>
@@ -529,9 +567,9 @@ export function PostFormModal({
                 <button
                   type="button"
                   onClick={() => setConfirmDelete(true)}
-                  className="inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold text-rose-600 transition hover:bg-rose-50"
+                  className="inline-flex items-center gap-1.5 rounded-md px-3 py-2 text-xs font-semibold text-[#991B1B] transition hover:bg-[#FEF2F2]"
                 >
-                  <Trash2 className="h-3.5 w-3.5" />
+                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>Hapus</span>
                 </button>
               )
@@ -543,19 +581,19 @@ export function PostFormModal({
               <button
                 type="button"
                 onClick={onClose}
-                className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
+                className="rounded-md border border-control bg-ivory px-4 py-2 text-xs font-semibold text-ink transition hover:bg-linen"
               >
                 Batal
               </button>
               <button
                 type="submit"
-                disabled={saving || !title.trim()}
-                className="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"
+                disabled={saving}
+                className="rounded-md bg-vermilion px-4 py-2 text-xs font-semibold text-white transition hover:bg-vermilion-hover disabled:opacity-50"
               >
                 {saving ? 'Menyimpan...' : editingPost ? 'Simpan Perubahan' : 'Simpan Jadwal'}
               </button>
             </div>
-          </div>
+          </footer>
         </form>
       </div>
     </div>

@@ -112,7 +112,7 @@ export const registerIpcHandlers = (
 
   ipcMain.handle('settings:testNotification', () => {
     sendNativeNotification(
-      'Tes Notifikasi — Chrono',
+      'Tes Notifikasi: Chrono',
       'Pengingat jadwal posting kamu aktif dan siap bekerja!',
       () => {
         const win = getMainWindow()

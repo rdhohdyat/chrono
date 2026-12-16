@@ -149,8 +149,8 @@ export const refreshSystemTrayMenu = (): void => {
 
   tray.setToolTip(
     todayPending.length > 0
-      ? `Chrono — ${todayPending.length} jadwal belum dipost hari ini`
-      : 'Chrono — Pengingat Jadwal Konten'
+      ? `Chrono: ${todayPending.length} jadwal belum dipost hari ini`
+      : 'Chrono: Pengingat Jadwal Konten'
   )
 
   const template: MenuItemConstructorOptions[] = [
@@ -174,7 +174,7 @@ export const refreshSystemTrayMenu = (): void => {
     for (const post of todayPending.slice(0, 5)) {
       const shortTitle = post.title.length > 32 ? `${post.title.slice(0, 32)}…` : post.title
       template.push({
-        label: `  ${formatTime(post.scheduledAt)} — ${shortTitle}`,
+        label: `  ${formatTime(post.scheduledAt)} | ${shortTitle}`,
         click: () => onOpenPost(post.id)
       })
     }

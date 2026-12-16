@@ -1,4 +1,4 @@
-import { CheckCircle2, Info, X } from 'lucide-react'
+import { Check, Info, X } from 'lucide-react'
 
 export interface ToastMessage {
   id: string
@@ -12,28 +12,31 @@ interface ToastContainerProps {
 }
 
 export function ToastContainer({ toasts, onDismiss }: ToastContainerProps) {
-  if (toasts.length === 0) return null
-
   return (
-    <div className="pointer-events-none fixed bottom-5 right-5 z-50 flex flex-col gap-2">
+    <div
+      aria-live="polite"
+      aria-atomic="true"
+      className="pointer-events-none fixed bottom-5 right-5 z-50 flex flex-col gap-2"
+    >
       {toasts.map((toast) => (
         <div
           key={toast.id}
-          className="pointer-events-auto flex items-center gap-2.5 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-medium text-slate-800 shadow-modal transition-all"
+          role="status"
+          className="pointer-events-auto flex items-center gap-2.5 rounded-md border border-control bg-ivory px-4 py-3 text-sm font-medium text-ink shadow-floating"
         >
           {toast.tone === 'info' ? (
-            <Info className="h-4 w-4 shrink-0 text-indigo-600" />
+            <Info className="h-4 w-4 shrink-0 text-vermilion-text" aria-hidden="true" />
           ) : (
-            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+            <Check className="h-4 w-4 shrink-0 text-[#166534]" aria-hidden="true" />
           )}
           <span>{toast.text}</span>
           <button
             type="button"
             onClick={() => onDismiss(toast.id)}
-            className="ml-2 rounded-md p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
-            aria-label="Tutup notifikasi"
+            className="ml-2 rounded p-1 text-ink-secondary hover:bg-linen hover:text-ink"
+            aria-label="Tutup pemberitahuan"
           >
-            <X className="h-3.5 w-3.5" />
+            <X className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
         </div>
       ))}

@@ -1,4 +1,4 @@
-import { BellRing, ChevronRight, X } from 'lucide-react'
+import { AlertTriangle, BellRing, ChevronRight, RefreshCw, X } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ContentCalendar } from './components/Calendar/ContentCalendar'
 import { DetailDrawer } from './components/DetailDrawer/DetailDrawer'
@@ -15,8 +15,14 @@ export default function App() {
   const [inboxItems, setInboxItems] = useState<ScannedFolderData[]>([])
   const [inboxLoading, setInboxLoading] = useState(false)
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState<string | null>(null)
 
-  // Live clock tick (every 30s) for upcoming reminder banner
+  // Responsive collapsible sidebar
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 960 : false
+  )
+
+  // Live clock tick (every 30s) for upcoming reminder cue strip
   const [nowMs, setNowMs] = useState<number>(() => Date.now())
   const [dismissedBannerId, setDismissedBannerId] = useState<string | null>(null)
 
@@ -63,28 +69,31 @@ export default function App() {
     }
   }, [])
 
-  useEffect(() => {
-    const loadInitialData = async (): Promise<void> => {
-      try {
-        if (window.api) {
-          const [loadedPosts, loadedSettings, loadedInbox] = await Promise.all([
-            window.api.getPosts(),
-            window.api.getSettings(),
-            window.api.scanInbox()
-          ])
-          setPosts(loadedPosts)
-          setSettings(loadedSettings)
-          setInboxItems(loadedInbox)
-        }
-      } catch (err) {
-        console.error('[App] Failed loading data:', err)
-      } finally {
-        setLoading(false)
+  const loadInitialData = useCallback(async () => {
+    setLoading(true)
+    setLoadError(null)
+    try {
+      if (window.api) {
+        const [loadedPosts, loadedSettings, loadedInbox] = await Promise.all([
+          window.api.getPosts(),
+          window.api.getSettings(),
+          window.api.scanInbox()
+        ])
+        setPosts(loadedPosts)
+        setSettings(loadedSettings)
+        setInboxItems(loadedInbox)
       }
+    } catch (err) {
+      console.error('[App] Failed loading data:', err)
+      setLoadError('Gagal memuat data jadwal lokal. Pastikan penyimpanan lokal bisa diakses.')
+    } finally {
+      setLoading(false)
     }
-
-    loadInitialData()
   }, [])
+
+  useEffect(() => {
+    loadInitialData()
+  }, [loadInitialData])
 
   // Subscribe to Windows Notification / System Tray click -> open post Detail Drawer
   useEffect(() => {
@@ -101,13 +110,11 @@ export default function App() {
     return unsubscribe
   }, [])
 
-  // Periodic tick to keep upcoming reminder banner accurate
   useEffect(() => {
     const interval = setInterval(() => setNowMs(Date.now()), 30000)
     return () => clearInterval(interval)
   }, [])
 
-  // Auto-refresh Inbox whenever the window regains focus (e.g. after adding a folder in Explorer)
   useEffect(() => {
     const onFocus = (): void => {
       setNowMs(Date.now())
@@ -124,7 +131,6 @@ export default function App() {
     [posts, selectedPostId]
   )
 
-  // Find next non-posted post due within 30 minutes (or up to 15 minutes past due)
   const upcomingPost = useMemo(() => {
     const windowBeforeMs = Math.max(settings.reminderMinutesBefore, 30) * 60 * 1000
     const windowAfterMs = 15 * 60 * 1000
@@ -272,10 +278,47 @@ export default function App() {
     pushToast('Notifikasi tes dikirim ke Windows', 'info')
   }
 
+  // R-27: Explicit, descriptive Loading state
   if (loading) {
     return (
-      <div className="flex h-screen w-screen items-center justify-center bg-slate-50">
-        <div className="text-sm font-medium text-slate-500">Memuat Chrono...</div>
+      <div
+        role="status"
+        aria-live="polite"
+        className="flex h-screen w-screen flex-col items-center justify-center bg-paper px-6 text-center"
+      >
+        <div className="flex items-center gap-2">
+          <span aria-hidden="true" className="h-3 w-3 rounded-[2px] bg-vermilion" />
+          <span className="font-display text-xl font-bold text-ink">Chrono</span>
+        </div>
+        <p className="mt-2 text-xs font-medium text-ink-secondary">
+          Memuat jadwal konten dan pengaturan lokal...
+        </p>
+      </div>
+    )
+  }
+
+  // R-27: Explicit, actionable Error state
+  if (loadError) {
+    return (
+      <div
+        role="alert"
+        className="flex h-screen w-screen flex-col items-center justify-center bg-paper px-6 text-center"
+      >
+        <div className="max-w-md rounded-lg border border-control bg-ivory p-6">
+          <AlertTriangle aria-hidden="true" className="mx-auto h-7 w-7 text-[#991B1B]" />
+          <h1 className="mt-3 font-display text-lg font-bold text-ink">
+            Tidak dapat memuat Chrono
+          </h1>
+          <p className="mt-1.5 text-xs leading-relaxed text-ink-secondary">{loadError}</p>
+          <button
+            type="button"
+            onClick={loadInitialData}
+            className="mt-4 inline-flex items-center gap-1.5 rounded-md bg-vermilion px-4 py-2 text-xs font-semibold text-white transition hover:bg-vermilion-hover"
+          >
+            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Coba Muat Ulang</span>
+          </button>
+        </div>
       </div>
     )
   }
@@ -286,7 +329,11 @@ export default function App() {
     : 0
 
   return (
-    <div className="flex h-screen w-screen overflow-hidden bg-slate-50 text-slate-900">
+    <div className="flex h-screen w-screen overflow-hidden bg-paper text-ink">
+      <a href="#main-calendar" className="skip-link">
+        Langsung ke kalender
+      </a>
+
       <Sidebar
         posts={posts}
         platforms={settings.platforms}
@@ -296,6 +343,8 @@ export default function App() {
         statusFilter={statusFilter}
         platformFilter={platformFilter}
         searchQuery={searchQuery}
+        collapsed={sidebarCollapsed}
+        onToggleCollapse={() => setSidebarCollapsed((c) => !c)}
         onStatusFilterChange={setStatusFilter}
         onPlatformFilterChange={setPlatformFilter}
         onSearchQueryChange={setSearchQuery}
@@ -309,38 +358,40 @@ export default function App() {
 
       <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
         {showUpcomingBanner && upcomingPost && (
-          <div className="mx-5 mt-4 flex items-center justify-between gap-3 rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-2.5 shadow-soft">
+          <div
+            role="status"
+            className="mx-4 mt-4 flex items-center justify-between gap-3 rounded-md border border-vermilion-border bg-vermilion-soft px-4 py-2.5"
+          >
             <button
               type="button"
               onClick={() => handleSelectPost(upcomingPost)}
               className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
             >
-              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-indigo-600 text-white">
-                <BellRing className="h-4 w-4" />
-              </span>
-              <div className="min-w-0 flex-1">
-                <span className="text-xs font-bold text-indigo-950">
+              <BellRing
+                aria-hidden="true"
+                className="h-4 w-4 shrink-0 text-vermilion-text"
+              />
+              <div className="min-w-0 flex-1 truncate text-xs">
+                <span className="font-bold text-vermilion-text">
                   {minutesUntilUpcoming > 0
                     ? `Segera tayang ${minutesUntilUpcoming} menit lagi (${formatTimeID(upcomingPost.scheduledAt)})`
                     : `Waktunya posting (${formatTimeID(upcomingPost.scheduledAt)})`}
                 </span>
-                <span className="mx-1.5 text-indigo-300">•</span>
-                <span className="truncate text-xs font-semibold text-indigo-700">
-                  {upcomingPost.title}
-                </span>
+                <span className="mx-1.5 text-ink-secondary">:</span>
+                <span className="font-semibold text-ink">{upcomingPost.title}</span>
               </div>
-              <span className="inline-flex shrink-0 items-center gap-0.5 text-xs font-semibold text-indigo-700">
-                Buka Detail
-                <ChevronRight className="h-3.5 w-3.5" />
+              <span className="inline-flex shrink-0 items-center gap-0.5 text-xs font-bold text-vermilion-text underline underline-offset-2">
+                <span>Buka Detail</span>
+                <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
               </span>
             </button>
             <button
               type="button"
               onClick={() => setDismissedBannerId(upcomingPost.id)}
-              aria-label="Tutup pengingat"
-              className="rounded-lg p-1 text-indigo-400 transition hover:bg-indigo-100 hover:text-indigo-700"
+              aria-label="Tutup pengingat jadwal terdekat"
+              className="rounded p-1 text-vermilion-text transition hover:bg-ivory"
             >
-              <X className="h-3.5 w-3.5" />
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
           </div>
         )}

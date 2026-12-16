@@ -7,7 +7,6 @@ import {
   ClipboardCheck,
   Copy,
   ExternalLink,
-  FileText,
   Film,
   FolderOpen,
   Image as ImageIcon,
@@ -18,7 +17,8 @@ import {
   Trash2,
   X
 } from 'lucide-react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
+import { useFocusTrap } from '../../hooks/useFocusTrap'
 import { ContentPost, FileCheckResult, PlatformConfig, PostStatus } from '../../types'
 import {
   countHashtags,
@@ -80,10 +80,25 @@ export function DetailDrawer({
   } | null>(null)
   const [videoError, setVideoError] = useState(false)
 
+  const drawerRef = useRef<HTMLElement | null>(null)
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const latestPostIdRef = useRef<string | null>(null)
 
-  // Flush any pending caption save before switching tabs or posts
+  useFocusTrap(drawerRef, Boolean(post), onClose, showThumbnailLightbox)
+
+  // Close lightbox with Escape when open
+  useEffect(() => {
+    if (!showThumbnailLightbox) return
+    const onKeyDown = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        setShowThumbnailLightbox(false)
+      }
+    }
+    document.addEventListener('keydown', onKeyDown)
+    return () => document.removeEventListener('keydown', onKeyDown)
+  }, [showThumbnailLightbox])
+
   const persistCaptionNow = useCallback(
     async (targetPostId: string, targetPlatformId: string, text: string) => {
       if (!window.api) return
@@ -106,7 +121,6 @@ export function DetailDrawer({
     [onPostSynced]
   )
 
-  // Run 2-way sync (Disk -> App) and file existence check whenever a new post opens
   useEffect(() => {
     if (!post) {
       latestPostIdRef.current = null
@@ -154,23 +168,6 @@ export function DetailDrawer({
     }
   }, [post, platforms, onPostSynced])
 
-  // Close drawer on Escape key
-  useEffect(() => {
-    if (!post) return
-    const onKeyDown = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') {
-        if (showThumbnailLightbox) {
-          setShowThumbnailLightbox(false)
-        } else {
-          onClose()
-        }
-      }
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [post, showThumbnailLightbox, onClose])
-
-  // Cleanup debounce timer on unmount
   useEffect(() => {
     return () => {
       if (saveTimerRef.current) clearTimeout(saveTimerRef.current)
@@ -186,7 +183,8 @@ export function DetailDrawer({
   const activeEntry = activePlatform ? post.platforms[activePlatform.id] : undefined
 
   const postedCount = enabledPlatforms.filter((p) => post.platforms[p.id]?.posted).length
-  const videoUrl = post.videoPath && fileStatus.videoExists ? toMediaUrl(post.videoPath, mediaCacheKey) : ''
+  const videoUrl =
+    post.videoPath && fileStatus.videoExists ? toMediaUrl(post.videoPath, mediaCacheKey) : ''
   const thumbUrl =
     post.thumbnailPath && fileStatus.thumbnailExists
       ? toMediaUrl(post.thumbnailPath, mediaCacheKey)
@@ -195,9 +193,9 @@ export function DetailDrawer({
   const aspectBadge = (() => {
     if (!videoMeta) return null
     const { width, height } = videoMeta
-    if (height > width) return `9:16 Vertikal • ${width}×${height}`
-    if (width > height) return `16:9 Horizontal • ${width}×${height}`
-    return `1:1 Persegi • ${width}×${height}`
+    if (height > width) return `9:16 Vertikal (${width}x${height})`
+    if (width > height) return `16:9 Horizontal (${width}x${height})`
+    return `1:1 Persegi (${width}x${height})`
   })()
 
   const handleSwitchPlatformTab = async (nextId: string): Promise<void> => {
@@ -213,6 +211,24 @@ export function DetailDrawer({
     setCaptionDraft(post.platforms[nextId]?.caption || '')
     setSyncState('idle')
     setShowCopyFromMenu(false)
+  }
+
+  const handlePlatformTabKeyDown = (
+    e: React.KeyboardEvent<HTMLButtonElement>,
+    index: number
+  ): void => {
+    if (enabledPlatforms.length <= 1) return
+    if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+      e.preventDefault()
+      const delta = e.key === 'ArrowRight' ? 1 : -1
+      const nextIdx = (index + delta + enabledPlatforms.length) % enabledPlatforms.length
+      const nextPlatform = enabledPlatforms[nextIdx]
+      if (nextPlatform) {
+        handleSwitchPlatformTab(nextPlatform.id)
+        const nextBtn = document.getElementById(`caption-tab-${nextPlatform.id}`)
+        nextBtn?.focus()
+      }
+    }
   }
 
   const handleCaptionChange = (value: string): void => {
@@ -279,7 +295,7 @@ export function DetailDrawer({
       if (activePlatform) {
         setCaptionDraft(synced.platforms[activePlatform.id]?.caption || '')
       }
-      onToast('Caption & status file disinkronkan dari folder lokal', 'info')
+      onToast('Caption dan status file dimuat ulang dari folder lokal', 'info')
     }
   }
 
@@ -316,7 +332,7 @@ export function DetailDrawer({
 
     await onUpdatePost(updated, true)
     if (allPosted && post.status !== 'posted') {
-      onToast('Semua platform selesai! Status otomatis diubah ke Posted')
+      onToast('Semua platform selesai. Status diubah ke Posted.')
     }
   }
 
@@ -429,7 +445,7 @@ export function DetailDrawer({
     if (activePlatform) {
       setCaptionDraft(updated.platforms[activePlatform.id]?.caption || '')
     }
-    onToast('Folder konten & semua file berhasil dihubungkan ulang')
+    onToast('Folder konten dan semua file berhasil dihubungkan ulang')
   }
 
   const handleOpenExplorer = async (): Promise<void> => {
@@ -459,55 +475,69 @@ export function DetailDrawer({
 
   return (
     <>
-      {/* Backdrop */}
+      {/* Solid Scrim (no stacked blur per R-10) */}
       <div
-        className="fixed inset-0 z-30 bg-slate-900/20 backdrop-blur-[1px] transition-opacity"
+        aria-hidden="true"
+        className="fixed inset-0 z-30 bg-[#1C1917]/30"
         onClick={onClose}
       />
 
-      {/* Slide-over Panel */}
-      <aside className="fixed inset-y-0 right-0 z-40 flex w-full max-w-[580px] flex-col border-l border-slate-200 bg-white shadow-panel">
-        {/* Top Sticky Header */}
-        <div className="flex items-start justify-between gap-3 border-b border-slate-200 px-5 py-4">
+      {/* Floating Detail Drawer */}
+      <aside
+        ref={drawerRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="drawer-post-title"
+        className="fixed inset-y-0 right-0 z-40 flex w-full max-w-[600px] flex-col border-l border-control bg-ivory shadow-drawer"
+      >
+        {/* Sticky Header */}
+        <header className="flex items-start justify-between gap-3 border-b border-rule px-6 py-4">
           <div className="min-w-0 flex-1">
-            <h2 className="truncate text-base font-bold text-slate-900">{post.title}</h2>
-            <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-500">
-              <span className="inline-flex items-center gap-1 font-medium text-slate-600">
-                <CalendarClock className="h-3.5 w-3.5 text-indigo-500" />
+            <h2
+              id="drawer-post-title"
+              className="truncate font-display text-lg font-bold text-ink"
+            >
+              {post.title}
+            </h2>
+            <div className="mt-1 flex flex-wrap items-center gap-3 text-xs text-ink-secondary">
+              <span className="inline-flex items-center gap-1.5 font-mono font-medium text-ink">
+                <CalendarClock className="h-3.5 w-3.5 text-vermilion-text" aria-hidden="true" />
                 {formatDateTimeID(post.scheduledAt)}
               </span>
               {post.reminderEnabled && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2 py-0.5 text-[10.5px] font-medium text-indigo-700">
-                  <Bell className="h-3 w-3" />
+                <span className="inline-flex items-center gap-1 text-xs font-medium text-ink-secondary">
+                  <Bell className="h-3.5 w-3.5 text-ink-secondary" aria-hidden="true" />
                   Pengingat aktif
                 </span>
               )}
             </div>
           </div>
 
-          <div className="flex shrink-0 items-center gap-1">
+          <div className="flex shrink-0 items-center gap-1.5">
             <button
               type="button"
               onClick={() => onEdit(post)}
-              title="Edit jadwal & file"
-              className="rounded-lg border border-slate-200 bg-white p-2 text-slate-600 transition hover:bg-slate-50 hover:text-slate-900"
+              aria-label="Edit jadwal dan file konten"
+              title="Edit jadwal dan file"
+              className="flex h-8 w-8 items-center justify-center rounded-md border border-control bg-ivory text-ink transition hover:bg-linen"
             >
-              <Pencil className="h-4 w-4" />
+              <Pencil className="h-4 w-4" aria-hidden="true" />
             </button>
             <button
               type="button"
               onClick={onClose}
+              aria-label="Tutup panel detail"
               title="Tutup (Esc)"
-              className="rounded-lg p-2 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
+              className="flex h-8 w-8 items-center justify-center rounded-md border border-control bg-ivory text-ink transition hover:bg-linen"
             >
-              <X className="h-4 w-4" />
+              <X className="h-4 w-4" aria-hidden="true" />
             </button>
           </div>
-        </div>
+        </header>
 
-        {/* Status & Quick Explorer Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-slate-50/70 px-5 py-2.5">
-          <div className="flex items-center gap-1.5">
+        {/* Status & Explorer Control Strip */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-rule bg-paper px-6 py-2.5">
+          <div className="flex items-center gap-1.5" role="group" aria-label="Ubah status konten">
             {STATUS_LIST.map((st) => {
               const meta = getStatusMeta(st)
               const active = post.status === st
@@ -515,18 +545,20 @@ export function DetailDrawer({
                 <button
                   key={st}
                   type="button"
+                  aria-pressed={active}
                   onClick={() => handleStatusChange(st)}
-                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
+                  className={`inline-flex items-center gap-1.5 rounded border px-2.5 py-1 text-xs font-semibold transition ${
                     active
-                      ? `${meta.bg} ${meta.text} ${meta.border} shadow-soft`
-                      : 'border-transparent bg-transparent text-slate-500 hover:border-slate-200 hover:bg-white'
+                      ? `${meta.bg} ${meta.text} ${meta.border}`
+                      : 'border-transparent text-ink-secondary hover:border-rule hover:bg-ivory hover:text-ink'
                   }`}
                 >
                   <span
+                    aria-hidden="true"
                     className="h-2 w-2 rounded-full"
                     style={{ backgroundColor: meta.dot }}
                   />
-                  {meta.label}
+                  <span>{meta.label}</span>
                 </button>
               )
             })}
@@ -536,115 +568,124 @@ export function DetailDrawer({
             <button
               type="button"
               onClick={handleOpenExplorer}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 shadow-soft transition hover:border-indigo-300 hover:bg-indigo-50/40 hover:text-indigo-700"
+              className="inline-flex items-center gap-1.5 rounded-md border border-control bg-ivory px-2.5 py-1.5 text-xs font-semibold text-ink transition hover:bg-linen"
             >
-              <FolderOpen className="h-3.5 w-3.5 text-indigo-600" />
+              <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Buka di Explorer</span>
             </button>
           )}
         </div>
 
-        {/* Scrollable Content */}
-        <div className="flex-1 space-y-5 overflow-y-auto px-5 py-5">
-          {/* Missing File Warning */}
+        {/* Scrollable Editorial Body (flattened, hairline-divided) */}
+        <div className="flex-1 divide-y divide-rule overflow-y-auto px-6">
+          {/* Missing File Alert */}
           {hasMissingFiles && (
-            <div className="rounded-xl border border-amber-200 bg-amber-50 p-3.5">
-              <div className="flex items-start gap-2.5">
-                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
-                <div className="flex-1 text-xs text-amber-900">
-                  <p className="font-semibold">Ada file lokal yang dipindah atau tidak ditemukan</p>
-                  <div className="mt-2 flex flex-wrap gap-2">
-                    {post.folderPath && !fileStatus.folderExists && (
-                      <button
-                        type="button"
-                        onClick={handleRelinkFolder}
-                        className="rounded-lg bg-amber-600 px-2.5 py-1 font-semibold text-white transition hover:bg-amber-700"
-                      >
-                        Relink Folder Konten
-                      </button>
-                    )}
-                    {post.videoPath && !fileStatus.videoExists && (
-                      <button
-                        type="button"
-                        onClick={handleRelinkVideo}
-                        className="rounded-lg bg-amber-600 px-2.5 py-1 font-semibold text-white transition hover:bg-amber-700"
-                      >
-                        Relink Video
-                      </button>
-                    )}
-                    {post.thumbnailPath && !fileStatus.thumbnailExists && (
-                      <button
-                        type="button"
-                        onClick={handleRelinkThumbnail}
-                        className="rounded-lg border border-amber-300 bg-white px-2.5 py-1 font-semibold text-amber-800 transition hover:bg-amber-100"
-                      >
-                        Relink Thumbnail
-                      </button>
-                    )}
+            <div role="alert" className="py-4">
+              <div className="rounded-md border border-[#E2C86B] bg-[#FEF9C3] p-3.5">
+                <div className="flex items-start gap-2.5">
+                  <AlertTriangle
+                    aria-hidden="true"
+                    className="mt-0.5 h-4 w-4 shrink-0 text-[#854D0E]"
+                  />
+                  <div className="flex-1 text-xs text-[#854D0E]">
+                    <p className="font-bold">File lokal dipindah atau tidak ditemukan</p>
+                    <p className="mt-0.5">
+                      Hubungkan ulang file atau folder agar preview video dan sinkronisasi caption
+                      tetap bekerja.
+                    </p>
+                    <div className="mt-2.5 flex flex-wrap gap-2">
+                      {post.folderPath && !fileStatus.folderExists && (
+                        <button
+                          type="button"
+                          onClick={handleRelinkFolder}
+                          className="rounded-md bg-ink px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-ink-secondary"
+                        >
+                          Relink Folder Konten
+                        </button>
+                      )}
+                      {post.videoPath && !fileStatus.videoExists && (
+                        <button
+                          type="button"
+                          onClick={handleRelinkVideo}
+                          className="rounded-md bg-ink px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-ink-secondary"
+                        >
+                          Relink Video
+                        </button>
+                      )}
+                      {post.thumbnailPath && !fileStatus.thumbnailExists && (
+                        <button
+                          type="button"
+                          onClick={handleRelinkThumbnail}
+                          className="rounded-md border border-control bg-ivory px-3 py-1.5 text-xs font-semibold text-ink transition hover:bg-linen"
+                        >
+                          Relink Thumbnail
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </div>
               </div>
             </div>
           )}
 
-          {/* Adaptive Video Player Section */}
-          <section>
-            <div className="mb-2 flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-500">
-                <Film className="h-3.5 w-3.5 text-indigo-500" />
-                <span>Preview Video</span>
+          {/* Video Section */}
+          <section className="py-5" aria-labelledby="drawer-video-heading">
+            <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 id="drawer-video-heading" className="text-xs font-bold tracking-wide text-ink">
+                  Preview Video
+                </h3>
                 {aspectBadge && (
-                  <span className="ml-1 rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold normal-case tracking-normal text-slate-600">
+                  <span className="rounded border border-rule bg-paper px-1.5 py-0.5 font-mono text-[11px] font-medium text-ink-secondary">
                     {aspectBadge}
-                    {videoMeta?.duration ? ` • ${formatDuration(videoMeta.duration)}` : ''}
+                    {videoMeta?.duration ? `, ${formatDuration(videoMeta.duration)}` : ''}
                   </span>
                 )}
               </div>
 
-              <div className="flex items-center gap-1.5">
+              <div className="flex items-center gap-2">
                 {post.videoPath && fileStatus.videoExists && (
                   <button
                     type="button"
                     onClick={handleOpenExternalPlayer}
-                    className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-slate-500 transition hover:bg-slate-100 hover:text-slate-800"
-                    title="Buka di Video Player bawaan Windows"
+                    className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs font-medium text-ink-secondary transition hover:bg-linen hover:text-ink"
                   >
-                    <ExternalLink className="h-3 w-3" />
+                    <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
                     <span>Player Windows</span>
                   </button>
                 )}
                 <button
                   type="button"
                   onClick={handleRelinkVideo}
-                  className="rounded-lg px-2 py-1 text-[11px] font-semibold text-indigo-600 transition hover:bg-indigo-50"
+                  className="text-xs font-semibold text-vermilion-text underline underline-offset-2 hover:text-vermilion-hover"
                 >
-                  {post.videoPath ? 'Ganti Video' : '+ Pilih Video'}
+                  {post.videoPath ? 'Ganti Video' : 'Pilih Video'}
                 </button>
               </div>
             </div>
 
             {videoUrl ? (
-              <div className="overflow-hidden rounded-2xl border border-slate-200 bg-slate-950">
+              <div className="overflow-hidden rounded-lg border border-rule bg-[#141210]">
                 {videoError ? (
-                  <div className="flex flex-col items-center justify-center px-6 py-10 text-center text-white">
-                    <Film className="h-8 w-8 text-slate-400" />
+                  <div className="flex h-[240px] flex-col items-center justify-center px-6 text-center text-white">
+                    <Film className="h-7 w-7 text-[#D6CFC2]" aria-hidden="true" />
                     <p className="mt-2 text-xs font-semibold">
-                      Format/codec video ini tidak didukung langsung di player internal
+                      Codec video ini tidak didukung langsung di player internal.
                     </p>
-                    <p className="mt-1 text-[11px] text-slate-400">
+                    <p className="mt-1 font-mono text-[11px] text-[#D6CFC2]">
                       {getFileName(post.videoPath)}
                     </p>
                     <button
                       type="button"
                       onClick={handleOpenExternalPlayer}
-                      className="mt-3 inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-indigo-500"
+                      className="mt-3 inline-flex items-center gap-1.5 rounded-md bg-vermilion px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-vermilion-hover"
                     >
-                      <ExternalLink className="h-3.5 w-3.5" />
+                      <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
                       <span>Buka di Video Player Windows</span>
                     </button>
                   </div>
                 ) : (
-                  <div className="flex max-h-[400px] w-full items-center justify-center bg-slate-950">
+                  <div className="flex h-[340px] w-full items-center justify-center bg-[#141210]">
                     <video
                       key={videoUrl}
                       src={videoUrl}
@@ -661,77 +702,80 @@ export function DetailDrawer({
                         })
                       }}
                       onError={() => setVideoError(true)}
-                      className="max-h-[400px] w-full object-contain"
+                      className="h-full w-full object-contain"
                     />
                   </div>
                 )}
-                <div className="flex items-center justify-between border-t border-slate-800 bg-slate-900/90 px-3 py-1.5 text-[11px] text-slate-300">
-                  <span className="truncate">{getFileName(post.videoPath)}</span>
+                <div className="border-t border-[#2E2A26] bg-[#1C1917] px-3 py-1.5 font-mono text-[11px] text-[#E7E2D8]">
+                  <span className="block truncate">{getFileName(post.videoPath)}</span>
                 </div>
               </div>
             ) : (
               <button
                 type="button"
                 onClick={handleRelinkVideo}
-                className="flex w-full flex-col items-center justify-center rounded-2xl border border-dashed border-slate-300 bg-slate-50/70 px-4 py-8 text-center transition hover:border-indigo-400 hover:bg-indigo-50/30"
+                className="flex w-full flex-col items-center justify-center rounded-md border border-dashed border-control bg-paper/60 px-4 py-7 text-center transition hover:border-ink hover:bg-linen"
               >
-                <Film className="h-7 w-7 text-slate-400" />
-                <span className="mt-2 text-xs font-semibold text-slate-700">
+                <Film className="h-6 w-6 text-ink-secondary" aria-hidden="true" />
+                <span className="mt-2 text-xs font-semibold text-ink">
                   Belum ada file video terhubung
                 </span>
-                <span className="mt-0.5 text-[11px] text-slate-400">
-                  Klik untuk memilih video lokal (.mp4, .mov, .webm, .mkv)
+                <span className="mt-0.5 text-xs text-ink-secondary">
+                  Klik untuk memilih file lokal (.mp4, .mov, .webm, .mkv)
                 </span>
               </button>
             )}
           </section>
 
-          {/* Thumbnail Preview Section (1 Shared Thumbnail) */}
-          <section>
-            <div className="mb-2 flex items-center justify-between">
-              <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-500">
-                <ImageIcon className="h-3.5 w-3.5 text-indigo-500" />
-                <span>Thumbnail</span>
-              </div>
+          {/* Thumbnail Section */}
+          <section className="py-5" aria-labelledby="drawer-thumb-heading">
+            <div className="mb-2.5 flex items-center justify-between">
+              <h3 id="drawer-thumb-heading" className="text-xs font-bold tracking-wide text-ink">
+                Thumbnail
+              </h3>
               <button
                 type="button"
                 onClick={handleRelinkThumbnail}
-                className="rounded-lg px-2 py-1 text-[11px] font-semibold text-indigo-600 transition hover:bg-indigo-50"
+                className="text-xs font-semibold text-vermilion-text underline underline-offset-2 hover:text-vermilion-hover"
               >
-                {post.thumbnailPath ? 'Ganti Thumbnail' : '+ Pilih Thumbnail'}
+                {post.thumbnailPath ? 'Ganti Thumbnail' : 'Pilih Thumbnail'}
               </button>
             </div>
 
             {thumbUrl ? (
-              <div className="flex items-center gap-3.5 rounded-xl border border-slate-200 bg-slate-50/60 p-2.5">
+              <div className="flex items-center gap-3.5">
                 <button
                   type="button"
                   onClick={() => setShowThumbnailLightbox(true)}
-                  className="group relative h-20 w-20 shrink-0 overflow-hidden rounded-lg border border-slate-200 bg-slate-100"
+                  aria-label="Lihat thumbnail dalam ukuran penuh"
+                  className="group relative h-20 w-20 shrink-0 overflow-hidden rounded-md border border-control bg-linen"
                 >
                   <img
                     src={thumbUrl}
-                    alt="Thumbnail konten"
-                    className="h-full w-full object-cover transition group-hover:scale-105"
+                    alt={`Thumbnail ${post.title}`}
+                    width={80}
+                    height={80}
+                    className="h-full w-full object-cover"
                   />
-                  <div className="absolute inset-0 flex items-center justify-center bg-slate-900/0 transition group-hover:bg-slate-900/35">
-                    <Maximize2 className="h-4 w-4 text-white opacity-0 transition group-hover:opacity-100" />
-                  </div>
+                  <span className="absolute inset-0 flex items-center justify-center bg-[#1C1917]/0 transition group-hover:bg-[#1C1917]/40">
+                    <Maximize2
+                      aria-hidden="true"
+                      className="h-4 w-4 text-white opacity-0 transition group-hover:opacity-100"
+                    />
+                  </span>
                 </button>
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-xs font-semibold text-slate-800">
+                  <p className="truncate font-mono text-xs font-semibold text-ink">
                     {getFileName(post.thumbnailPath)}
                   </p>
-                  <p className="mt-0.5 truncate text-[11px] text-slate-400">
-                    {post.thumbnailPath}
-                  </p>
+                  <p className="mt-0.5 truncate text-xs text-ink-secondary">{post.thumbnailPath}</p>
                   <button
                     type="button"
                     onClick={() => setShowThumbnailLightbox(true)}
-                    className="mt-2 inline-flex items-center gap-1 text-[11px] font-semibold text-indigo-600 hover:text-indigo-700"
+                    className="mt-1.5 inline-flex items-center gap-1 text-xs font-semibold text-ink underline underline-offset-2 hover:text-vermilion-text"
                   >
-                    <Maximize2 className="h-3 w-3" />
-                    <span>Lihat Ukuran Penuh</span>
+                    <Maximize2 className="h-3 w-3" aria-hidden="true" />
+                    <span>Lihat ukuran penuh</span>
                   </button>
                 </div>
               </div>
@@ -739,74 +783,96 @@ export function DetailDrawer({
               <button
                 type="button"
                 onClick={handleRelinkThumbnail}
-                className="flex w-full items-center justify-center gap-2 rounded-xl border border-dashed border-slate-300 bg-slate-50/70 px-4 py-4 text-xs font-medium text-slate-500 transition hover:border-indigo-400 hover:bg-indigo-50/30 hover:text-indigo-700"
+                className="flex w-full items-center justify-center gap-2 rounded-md border border-dashed border-control bg-paper/60 px-4 py-4 text-xs font-semibold text-ink-secondary transition hover:border-ink hover:bg-linen hover:text-ink"
               >
-                <ImageIcon className="h-4 w-4" />
+                <ImageIcon className="h-4 w-4" aria-hidden="true" />
                 <span>Pilih file thumbnail (.jpg, .png, .webp)</span>
               </button>
             )}
           </section>
 
           {/* Per-Platform Caption & Checklist Section */}
-          <section className="rounded-2xl border border-slate-200 bg-white">
-            {/* Section Title & Progress */}
-            <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
-              <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-500">
-                <FileText className="h-3.5 w-3.5 text-indigo-500" />
-                <span>Caption &amp; Checklist Platform</span>
-              </div>
-              <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-semibold tabular-nums text-slate-600">
+          <section className="py-5" aria-labelledby="drawer-caption-heading">
+            <div className="mb-3 flex items-center justify-between">
+              <h3 id="drawer-caption-heading" className="text-xs font-bold tracking-wide text-ink">
+                Caption &amp; Checklist Platform
+              </h3>
+              <span className="font-mono text-xs font-semibold tabular-nums text-ink-secondary">
                 {postedCount}/{enabledPlatforms.length} Posted
               </span>
             </div>
 
-            {/* Platform Tabs */}
-            <div className="flex flex-wrap items-center gap-1.5 border-b border-slate-100 bg-slate-50/60 px-3 py-2.5">
-              {enabledPlatforms.map((platform) => {
-                const entry = post.platforms[platform.id]
-                const isActive = activePlatform?.id === platform.id
-                const isPosted = Boolean(entry?.posted)
-                return (
-                  <button
-                    key={platform.id}
-                    type="button"
-                    onClick={() => handleSwitchPlatformTab(platform.id)}
-                    className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition ${
-                      isActive
-                        ? 'border-indigo-500 bg-white text-slate-900 shadow-soft'
-                        : 'border-transparent bg-transparent text-slate-600 hover:bg-white/80'
-                    }`}
-                  >
-                    <span
-                      className="h-2 w-2 rounded-full"
-                      style={{ backgroundColor: platform.color }}
-                    />
-                    <span>{platform.name}</span>
-                    {isPosted && <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />}
-                  </button>
-                )
-              })}
+            {/* ARIA Platform Tabs */}
+            <div className="flex flex-wrap items-center gap-1 border-b border-rule pb-2">
+              <div
+                role="tablist"
+                aria-label="Pilih platform caption"
+                className="flex flex-wrap items-center gap-1"
+              >
+                {enabledPlatforms.map((platform, idx) => {
+                  const entry = post.platforms[platform.id]
+                  const isActive = activePlatform?.id === platform.id
+                  const isPosted = Boolean(entry?.posted)
+                  return (
+                    <button
+                      key={platform.id}
+                      id={`caption-tab-${platform.id}`}
+                      role="tab"
+                      aria-selected={isActive}
+                      aria-controls={`caption-panel-${platform.id}`}
+                      tabIndex={isActive ? 0 : -1}
+                      type="button"
+                      onClick={() => handleSwitchPlatformTab(platform.id)}
+                      onKeyDown={(e) => handlePlatformTabKeyDown(e, idx)}
+                      className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-semibold transition ${
+                        isActive
+                          ? 'border-ink bg-ink text-white'
+                          : 'border-control bg-ivory text-ink hover:bg-linen'
+                      }`}
+                    >
+                      <span
+                        aria-hidden="true"
+                        className="h-2 w-2 rounded-full"
+                        style={{ backgroundColor: isActive ? '#FFFFFF' : platform.color }}
+                      />
+                      <span>{platform.name}</span>
+                      {isPosted && (
+                        <CheckCircle2
+                          className={`h-3.5 w-3.5 ${isActive ? 'text-[#86EFAC]' : 'text-[#166534]'}`}
+                          aria-label="Sudah dipost"
+                        />
+                      )}
+                    </button>
+                  )
+                })}
+              </div>
 
               {disabledPlatforms.length > 0 && (
                 <div className="relative">
                   <button
                     type="button"
+                    aria-expanded={showAddPlatformMenu}
                     onClick={() => setShowAddPlatformMenu((v) => !v)}
-                    className="inline-flex items-center gap-1 rounded-lg border border-dashed border-slate-300 px-2 py-1.5 text-[11px] font-semibold text-slate-500 transition hover:border-indigo-400 hover:bg-white hover:text-indigo-600"
+                    className="inline-flex items-center gap-1 rounded-md border border-dashed border-control px-2.5 py-1.5 text-xs font-semibold text-ink-secondary transition hover:border-ink hover:bg-linen hover:text-ink"
                   >
-                    <Plus className="h-3 w-3" />
+                    <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                     <span>Platform</span>
                   </button>
                   {showAddPlatformMenu && (
-                    <div className="absolute left-0 top-full z-20 mt-1 w-44 rounded-xl border border-slate-200 bg-white p-1 shadow-modal">
+                    <div
+                      role="menu"
+                      className="absolute left-0 top-full z-20 mt-1 w-44 rounded-md border border-control bg-ivory p-1 shadow-floating"
+                    >
                       {disabledPlatforms.map((p) => (
                         <button
                           key={p.id}
+                          role="menuitem"
                           type="button"
                           onClick={() => handleAddPlatformToPost(p.id)}
-                          className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-slate-700 hover:bg-slate-50"
+                          className="flex w-full items-center gap-2 rounded px-2.5 py-1.5 text-left text-xs font-medium text-ink hover:bg-linen"
                         >
                           <span
+                            aria-hidden="true"
                             className="h-2 w-2 rounded-full"
                             style={{ backgroundColor: p.color }}
                           />
@@ -820,71 +886,79 @@ export function DetailDrawer({
             </div>
 
             {activePlatform && enabledPlatforms.length > 0 ? (
-              <div className="space-y-3 p-4">
-                {/* Per-platform Posted Toggle + File Sync Status */}
+              <div
+                id={`caption-panel-${activePlatform.id}`}
+                role="tabpanel"
+                aria-labelledby={`caption-tab-${activePlatform.id}`}
+                className="mt-3.5 space-y-3"
+              >
+                {/* Posted Checklist Toggle + File Indicator */}
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <button
                     type="button"
+                    role="checkbox"
+                    aria-checked={Boolean(activeEntry?.posted)}
                     onClick={() => handleTogglePlatformPosted(activePlatform.id)}
-                    className={`inline-flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+                    className={`inline-flex items-center gap-2 rounded-md border px-3 py-1.5 text-xs font-semibold transition ${
                       activeEntry?.posted
-                        ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
-                        : 'border-slate-200 bg-white text-slate-700 hover:border-emerald-300 hover:bg-emerald-50/40'
+                        ? 'border-[#9AD0AC] bg-[#EAF7EE] text-[#166534]'
+                        : 'border-control bg-ivory text-ink hover:bg-linen'
                     }`}
                   >
                     <span
-                      className={`flex h-4 w-4 items-center justify-center rounded border ${
+                      aria-hidden="true"
+                      className={`flex h-4 w-4 items-center justify-center rounded-[3px] border ${
                         activeEntry?.posted
-                          ? 'border-emerald-600 bg-emerald-600 text-white'
-                          : 'border-slate-300 bg-white'
+                          ? 'border-[#166534] bg-[#166534] text-white'
+                          : 'border-control bg-ivory'
                       }`}
                     >
                       {activeEntry?.posted && <Check className="h-3 w-3" />}
                     </span>
                     <span>
                       {activeEntry?.posted
-                        ? `Sudah Dipost di ${activePlatform.name}`
-                        : `Tandai Dipost di ${activePlatform.name}`}
+                        ? `Sudah dipost di ${activePlatform.name}`
+                        : `Tandai dipost di ${activePlatform.name}`}
                     </span>
                   </button>
 
-                  <div className="flex items-center gap-1.5 text-[11px] text-slate-500">
-                    <span className="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[10.5px] text-slate-600">
+                  <div className="flex items-center gap-2 text-xs text-ink-secondary">
+                    <span className="rounded border border-rule bg-paper px-2 py-0.5 font-mono text-[11px] text-ink">
                       {activeEntry?.captionFilePath
                         ? getFileName(activeEntry.captionFilePath)
                         : post.folderPath
                           ? activePlatform.captionFileName
-                          : 'Lokal App'}
+                          : 'Simpan lokal app'}
                     </span>
                     {syncState === 'saving' && (
-                      <span className="font-medium text-indigo-600">Menyimpan...</span>
+                      <span className="font-semibold text-vermilion-text">Menyimpan...</span>
                     )}
                     {syncState === 'saved' && (
-                      <span className="font-medium text-emerald-600">Tersinkron</span>
+                      <span className="font-semibold text-[#166534]">Tersinkron</span>
                     )}
                   </div>
                 </div>
 
-                {/* Caption Toolbar */}
+                {/* Action Bar: Deliberate Vermilion Accent for Copy Caption */}
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-2">
                     <button
                       type="button"
                       onClick={handleCopyCaption}
-                      className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold shadow-soft transition ${
+                      className={`inline-flex items-center gap-1.5 rounded-md px-3.5 py-1.5 text-xs font-semibold text-white transition ${
                         copied
-                          ? 'bg-emerald-600 text-white'
-                          : 'bg-indigo-600 text-white hover:bg-indigo-700'
+                          ? 'bg-[#166534]'
+                          : 'bg-vermilion hover:bg-vermilion-hover active:bg-[#7E2412]'
                       }`}
                     >
                       {copied ? (
                         <>
-                          <ClipboardCheck className="h-3.5 w-3.5" />
-                          <span>Tersalin!</span>
+                          <ClipboardCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Tersalin</span>
                         </>
                       ) : (
                         <>
-                          <Copy className="h-3.5 w-3.5" />
+                          <Copy className="h-3.5 w-3.5" aria-hidden="true" />
                           <span>Copy Caption</span>
                         </>
                       )}
@@ -894,21 +968,27 @@ export function DetailDrawer({
                       <div className="relative">
                         <button
                           type="button"
+                          aria-expanded={showCopyFromMenu}
                           onClick={() => setShowCopyFromMenu((v) => !v)}
-                          className="rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600 transition hover:bg-slate-50"
+                          className="rounded-md border border-control bg-ivory px-2.5 py-1.5 text-xs font-semibold text-ink transition hover:bg-linen"
                         >
                           Salin dari...
                         </button>
                         {showCopyFromMenu && (
-                          <div className="absolute left-0 top-full z-20 mt-1 w-44 rounded-xl border border-slate-200 bg-white p-1 shadow-modal">
+                          <div
+                            role="menu"
+                            className="absolute left-0 top-full z-20 mt-1 w-44 rounded-md border border-control bg-ivory p-1 shadow-floating"
+                          >
                             {otherPlatformsWithCaption.map((p) => (
                               <button
                                 key={p.id}
+                                role="menuitem"
                                 type="button"
                                 onClick={() => handleCopyFromOtherPlatform(p.id)}
-                                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-slate-700 hover:bg-slate-50"
+                                className="flex w-full items-center gap-2 rounded px-2.5 py-1.5 text-left text-xs font-medium text-ink hover:bg-linen"
                               >
                                 <span
+                                  aria-hidden="true"
                                   className="h-2 w-2 rounded-full"
                                   style={{ backgroundColor: p.color }}
                                 />
@@ -925,81 +1005,86 @@ export function DetailDrawer({
                     <button
                       type="button"
                       onClick={handleManualSyncFromDisk}
-                      title="Muat ulang isi terbaru dari file .txt lokal"
-                      className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-slate-500 transition hover:bg-slate-100 hover:text-slate-800"
+                      className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs font-medium text-ink-secondary transition hover:bg-linen hover:text-ink"
                     >
-                      <RefreshCw className="h-3 w-3" />
-                      <span>Muat dari .txt</span>
+                      <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Muat ulang .txt</span>
                     </button>
                   )}
                 </div>
 
-                {/* Caption Textarea */}
-                <textarea
-                  rows={7}
-                  value={captionDraft}
-                  onChange={(e) => handleCaptionChange(e.target.value)}
-                  onBlur={handleCaptionBlur}
-                  placeholder={`Tulis caption khusus ${activePlatform.name} di sini...${
-                    post.folderPath
-                      ? `\n(Otomatis tersimpan ke ${activePlatform.captionFileName})`
-                      : ''
-                  }`}
-                  className="w-full rounded-xl border border-slate-200 bg-slate-50/40 p-3 text-sm leading-relaxed text-slate-800 placeholder:text-slate-400 focus:border-indigo-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-100"
-                />
+                {/* Caption Textarea with explicit label */}
+                <div>
+                  <label htmlFor="drawer-caption-editor" className="sr-only">
+                    Editor caption untuk {activePlatform.name}
+                  </label>
+                  <textarea
+                    id="drawer-caption-editor"
+                    rows={7}
+                    value={captionDraft}
+                    onChange={(e) => handleCaptionChange(e.target.value)}
+                    onBlur={handleCaptionBlur}
+                    placeholder={`Tulis caption khusus ${activePlatform.name} di sini.${
+                      post.folderPath
+                        ? `\nPerubahan otomatis tersimpan ke ${activePlatform.captionFileName}.`
+                        : ''
+                    }`}
+                    className="w-full rounded-md border border-control bg-ivory p-3 text-sm leading-relaxed text-ink placeholder:text-ink-muted focus:border-ink"
+                  />
+                </div>
 
-                {/* Character & Hashtag Counter */}
-                <div className="flex items-center justify-between text-[11px] tabular-nums text-slate-400">
+                {/* Live Counter */}
+                <div className="flex items-center justify-between font-mono text-[11px] tabular-nums text-ink-secondary">
                   <span>
-                    {captionDraft.length} karakter • {countHashtags(captionDraft)} hashtag
+                    {captionDraft.length} karakter, {countHashtags(captionDraft)} hashtag
                   </span>
                   <span>
                     {post.folderPath || activeEntry?.captionFilePath
-                      ? 'Auto-sync 2 arah ke file .txt'
+                      ? 'Sinkron 2 arah ke file .txt'
                       : 'Tersimpan otomatis'}
                   </span>
                 </div>
               </div>
             ) : (
-              <div className="p-5 text-center text-xs text-slate-500">
-                Belum ada platform aktif. Klik tombol <strong>+ Platform</strong> di atas untuk
-                menambahkan.
-              </div>
+              <p className="mt-4 text-xs text-ink-secondary">
+                Belum ada platform aktif. Pilih tombol <strong>+ Platform</strong> di atas untuk
+                menambahkan target platform.
+              </p>
             )}
           </section>
 
           {/* Notes */}
           {post.notes && (
-            <section className="rounded-xl border border-slate-200 bg-slate-50/70 px-4 py-3">
-              <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+            <section className="py-5" aria-labelledby="drawer-notes-heading">
+              <h3 id="drawer-notes-heading" className="text-xs font-bold tracking-wide text-ink">
                 Catatan
-              </div>
-              <p className="mt-1 whitespace-pre-wrap text-xs leading-relaxed text-slate-700">
+              </h3>
+              <p className="mt-1.5 whitespace-pre-wrap text-sm leading-relaxed text-ink-secondary">
                 {post.notes}
               </p>
             </section>
           )}
         </div>
 
-        {/* Bottom Footer */}
-        <div className="flex items-center justify-between border-t border-slate-200 bg-slate-50/60 px-5 py-3">
+        {/* Footer */}
+        <footer className="flex items-center justify-between border-t border-rule bg-paper px-6 py-3">
           {confirmDelete ? (
             <div className="flex items-center gap-2">
-              <span className="text-xs font-medium text-rose-700">Hapus jadwal ini?</span>
+              <span className="text-xs font-semibold text-[#991B1B]">Hapus jadwal ini?</span>
               <button
                 type="button"
                 onClick={async () => {
                   await onDeletePost(post.id)
                   onClose()
                 }}
-                className="rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-700"
+                className="rounded-md bg-[#991B1B] px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-[#7F1D1D]"
               >
                 Ya, Hapus
               </button>
               <button
                 type="button"
                 onClick={() => setConfirmDelete(false)}
-                className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50"
+                className="rounded-md border border-control bg-ivory px-2.5 py-1.5 text-xs font-semibold text-ink hover:bg-linen"
               >
                 Batal
               </button>
@@ -1008,9 +1093,9 @@ export function DetailDrawer({
             <button
               type="button"
               onClick={() => setConfirmDelete(true)}
-              className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-rose-600 transition hover:bg-rose-50"
+              className="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-semibold text-[#991B1B] transition hover:bg-[#FEF2F2]"
             >
-              <Trash2 className="h-3.5 w-3.5" />
+              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Hapus Jadwal</span>
             </button>
           )}
@@ -1018,31 +1103,35 @@ export function DetailDrawer({
           <button
             type="button"
             onClick={() => onEdit(post)}
-            className="rounded-xl border border-slate-200 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700 shadow-soft transition hover:bg-slate-50"
+            className="rounded-md border border-control bg-ivory px-3.5 py-1.5 text-xs font-semibold text-ink transition hover:bg-linen"
           >
             Edit Detail &amp; Waktu
           </button>
-        </div>
+        </footer>
       </aside>
 
       {/* Fullscreen Thumbnail Lightbox */}
       {showThumbnailLightbox && thumbUrl && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-6 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Preview thumbnail ukuran penuh"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#1C1917]/85 p-6"
           onClick={() => setShowThumbnailLightbox(false)}
         >
           <button
             type="button"
+            aria-label="Tutup preview thumbnail"
             onClick={() => setShowThumbnailLightbox(false)}
-            className="absolute right-5 top-5 rounded-full bg-white/15 p-2 text-white transition hover:bg-white/25"
+            className="absolute right-5 top-5 flex h-10 w-10 items-center justify-center rounded-md border border-white/30 bg-[#1C1917] text-white transition hover:bg-white/20"
           >
-            <X className="h-5 w-5" />
+            <X className="h-5 w-5" aria-hidden="true" />
           </button>
           <img
             src={thumbUrl}
-            alt="Preview Thumbnail Penuh"
+            alt={`Thumbnail penuh ${post.title}`}
             onClick={(e) => e.stopPropagation()}
-            className="max-h-[90vh] max-w-[90vw] rounded-2xl object-contain shadow-2xl"
+            className="max-h-[90vh] max-w-[90vw] rounded-md object-contain shadow-floating"
           />
         </div>
       )}

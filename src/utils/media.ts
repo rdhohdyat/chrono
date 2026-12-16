@@ -55,31 +55,34 @@ export const isTodayIso = (iso: string): boolean => {
 
 export const getStatusMeta = (
   status: PostStatus
-): { label: string; bg: string; text: string; border: string; dot: string } => {
+): { label: string; short: string; bg: string; text: string; border: string; dot: string } => {
   switch (status) {
     case 'posted':
       return {
         label: 'Posted',
-        bg: 'bg-emerald-50',
-        text: 'text-emerald-700',
-        border: 'border-emerald-200',
-        dot: '#10B981'
+        short: 'Selesai',
+        bg: 'bg-[#EAF7EE]',
+        text: 'text-[#166534]',
+        border: 'border-[#9AD0AC]',
+        dot: '#166534'
       }
     case 'ready':
       return {
         label: 'Ready',
-        bg: 'bg-indigo-50',
-        text: 'text-indigo-700',
-        border: 'border-indigo-200',
-        dot: '#4F46E5'
+        short: 'Siap',
+        bg: 'bg-[#EEF4FA]',
+        text: 'text-[#1E3A5F]',
+        border: 'border-[#AFC6DE]',
+        dot: '#1E3A5F'
       }
     default:
       return {
         label: 'Draft',
-        bg: 'bg-amber-50',
-        text: 'text-amber-700',
-        border: 'border-amber-200',
-        dot: '#F59E0B'
+        short: 'Draft',
+        bg: 'bg-[#FEF9C3]',
+        text: 'text-[#854D0E]',
+        border: 'border-[#E2C86B]',
+        dot: '#854D0E'
       }
   }
 }

@@ -58,7 +58,7 @@ const createWindow = (): void => {
     minHeight: 680,
     show: false,
     title: 'Chrono',
-    backgroundColor: '#F8FAFC',
+    backgroundColor: '#F5F2EB',
     icon: getAppIcon(),
     autoHideMenuBar: true,
     webPreferences: {

@@ -82,7 +82,6 @@ export function ContentCalendar({
   }
 
   const handleEventReceive = (info: EventReceiveArg): void => {
-    // Prevent phantom temporary event; real event comes from React state
     info.event.remove()
   }
 
@@ -103,37 +102,43 @@ export function ContentCalendar({
               <img
                 src={thumbUrl}
                 alt=""
-                className="h-7 w-7 shrink-0 rounded-md border border-slate-200 object-cover"
+                width={28}
+                height={28}
+                className="h-7 w-7 shrink-0 rounded border border-rule object-cover"
               />
             ) : (
               <span
-                className="h-2.5 w-2.5 shrink-0 rounded-full"
+                aria-hidden="true"
+                className="h-2 w-2 shrink-0 rounded-full"
                 style={{ backgroundColor: statusMeta.dot }}
               />
             )}
-            <span className="truncate font-semibold text-slate-800">{post.title}</span>
+            <span className="truncate font-semibold text-ink">{post.title}</span>
           </div>
           <div className="flex shrink-0 items-center gap-2">
-            <div className="flex items-center gap-1">
+            <div className="flex items-center gap-1.5">
               {enabledPlatforms.map((platform) => {
                 const isPosted = post.platforms[platform.id]?.posted
                 return (
                   <span
                     key={platform.id}
-                    className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-1.5 py-0.5 text-[10.5px] font-medium text-slate-700"
+                    className="inline-flex items-center gap-1 rounded border border-rule bg-ivory px-1.5 py-0.5 text-[11px] font-medium text-ink"
                   >
                     <span
+                      aria-hidden="true"
                       className="h-1.5 w-1.5 rounded-full"
                       style={{ backgroundColor: platform.color }}
                     />
                     {platform.name}
-                    {isPosted && <Check className="h-2.5 w-2.5 text-emerald-600" />}
+                    {isPosted && (
+                      <Check className="h-3 w-3 text-[#166534]" aria-label="Sudah dipost" />
+                    )}
                   </span>
                 )
               })}
             </div>
             <span
-              className={`rounded-full border px-2 py-0.5 text-[10.5px] font-semibold ${statusMeta.bg} ${statusMeta.text} ${statusMeta.border}`}
+              className={`rounded border px-2 py-0.5 text-[11px] font-semibold ${statusMeta.bg} ${statusMeta.text} ${statusMeta.border}`}
             >
               {statusMeta.label}
             </span>
@@ -142,25 +147,32 @@ export function ContentCalendar({
       )
     }
 
+    // Flat editorial cue strip (no decorative left stripe, no floating shadows)
     return (
       <div
-        className={`group flex w-full items-center gap-1.5 overflow-hidden rounded-lg border px-1.5 py-1 shadow-soft transition hover:shadow-sm ${statusMeta.bg} ${statusMeta.border}`}
-        style={{ borderLeftWidth: '3px', borderLeftColor: statusMeta.dot }}
+        className={`flex w-full items-center gap-1.5 overflow-hidden rounded border px-1.5 py-1 transition hover:border-ink ${statusMeta.bg} ${statusMeta.border}`}
       >
         {thumbUrl && (
           <img
             src={thumbUrl}
             alt=""
-            className="h-7 w-7 shrink-0 rounded border border-white/80 object-cover"
+            width={24}
+            height={24}
+            className="h-6 w-6 shrink-0 rounded-[3px] border border-rule object-cover"
           />
         )}
         <div className="min-w-0 flex-1">
           <div className="flex items-center justify-between gap-1">
             <span
-              className={`inline-flex items-center gap-1 text-[10.5px] font-bold tabular-nums ${statusMeta.text}`}
+              className={`inline-flex items-center gap-1 font-mono text-[10.5px] font-bold tabular-nums ${statusMeta.text}`}
             >
               {formatTimeID(post.scheduledAt)}
-              {!thumbUrl && post.videoPath && <Film className="h-2.5 w-2.5 opacity-70" />}
+              {post.status === 'posted' && (
+                <Check className="h-2.5 w-2.5" aria-label="Posted" />
+              )}
+              {!thumbUrl && post.videoPath && (
+                <Film className="h-2.5 w-2.5" aria-hidden="true" />
+              )}
             </span>
             {enabledPlatforms.length > 0 && (
               <div className="flex items-center gap-1">
@@ -169,8 +181,8 @@ export function ContentCalendar({
                   return (
                     <span
                       key={platform.id}
-                      title={`${platform.name}${isPosted ? ' (Posted)' : ''}`}
-                      className="h-2 w-2 rounded-full ring-1 ring-white"
+                      title={`${platform.name}${isPosted ? ' (Sudah dipost)' : ''}`}
+                      className="h-2 w-2 rounded-full"
                       style={{
                         backgroundColor: platform.color,
                         opacity: isPosted ? 0.35 : 1
@@ -181,7 +193,7 @@ export function ContentCalendar({
               </div>
             )}
           </div>
-          <div className="truncate text-[11.5px] font-semibold leading-snug text-slate-800">
+          <div className="truncate text-[11.5px] font-semibold leading-snug text-ink">
             {post.title}
           </div>
         </div>
@@ -190,8 +202,13 @@ export function ContentCalendar({
   }
 
   return (
-    <div className="flex h-full flex-1 flex-col overflow-hidden bg-slate-50 p-5">
-      <div className="flex-1 overflow-hidden rounded-2xl border border-slate-200 bg-white p-4 shadow-soft">
+    <section
+      id="main-calendar"
+      tabIndex={-1}
+      aria-label="Kalender jadwal konten"
+      className="flex h-full flex-1 flex-col overflow-hidden bg-paper p-4 focus:outline-none"
+    >
+      <div className="flex-1 overflow-hidden rounded-lg border border-rule bg-ivory p-4">
         <FullCalendar
           plugins={[dayGridPlugin, timeGridPlugin, listPlugin, interactionPlugin]}
           initialView="dayGridMonth"
@@ -226,6 +243,6 @@ export function ContentCalendar({
           eventReceive={handleEventReceive}
         />
       </div>
-    </div>
+    </section>
   )
 }
