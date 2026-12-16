@@ -4,7 +4,12 @@ import { applyAutoStartSetting, registerIpcHandlers } from './ipc'
 import { registerMediaScheme, setupMediaProtocolHandler } from './mediaProtocol'
 import { startReminderEngine, stopReminderEngine } from './reminderEngine'
 import { getSettings } from './store'
-import { destroySystemTray, getAppIcon, setupSystemTray } from './tray'
+import {
+  destroySystemTray,
+  getAppIcon,
+  refreshSystemTrayMenu,
+  setupSystemTray
+} from './tray'
 
 // Must be called before app is ready
 registerMediaScheme()
@@ -30,8 +35,15 @@ const showMainWindow = (): void => {
 }
 
 const openPostFromNotification = (postId: string): void => {
+  const wasCreatedNow = !mainWindow
   showMainWindow()
-  if (mainWindow) {
+  if (!mainWindow) return
+
+  if (wasCreatedNow || mainWindow.webContents.isLoading()) {
+    mainWindow.webContents.once('did-finish-load', () => {
+      mainWindow?.webContents.send('reminder:open-post', postId)
+    })
+  } else {
     mainWindow.webContents.send('reminder:open-post', postId)
   }
 }
@@ -93,17 +105,24 @@ if (!gotSingleInstanceLock) {
 
   app.whenReady().then(() => {
     setupMediaProtocolHandler()
-    registerIpcHandlers(() => mainWindow)
+    registerIpcHandlers(
+      () => mainWindow,
+      () => refreshSystemTrayMenu()
+    )
 
     const settings = getSettings()
     applyAutoStartSetting(settings.autoStartWindows)
 
-    setupSystemTray(showMainWindow, () => {
-      isQuitting = true
-    })
+    setupSystemTray(
+      showMainWindow,
+      openPostFromNotification,
+      () => {
+        isQuitting = true
+      }
+    )
 
     createWindow()
-    startReminderEngine(openPostFromNotification)
+    startReminderEngine(openPostFromNotification, () => refreshSystemTrayMenu())
 
     app.on('activate', () => {
       showMainWindow()

@@ -25,7 +25,10 @@ export const sendNativeNotification = (
   notif.show()
 }
 
-export const startReminderEngine = (onOpenPost: (postId: string) => void): void => {
+export const startReminderEngine = (
+  onOpenPost: (postId: string) => void,
+  onTick?: () => void
+): void => {
   if (timer) {
     clearInterval(timer)
   }
@@ -79,6 +82,7 @@ export const startReminderEngine = (onOpenPost: (postId: string) => void): void 
     if (modified) {
       saveAllPosts(posts)
     }
+    onTick?.()
   }
 
   // Run once shortly after startup, then every 20 seconds

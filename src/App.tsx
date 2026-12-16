@@ -1,3 +1,4 @@
+import { BellRing, ChevronRight, X } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ContentCalendar } from './components/Calendar/ContentCalendar'
 import { DetailDrawer } from './components/DetailDrawer/DetailDrawer'
@@ -6,7 +7,7 @@ import { SettingsModal } from './components/Modals/SettingsModal'
 import { Sidebar } from './components/Sidebar/Sidebar'
 import { ToastContainer, ToastMessage } from './components/ui/Toast'
 import { AppSettings, ContentPost, DEFAULT_SETTINGS, PostStatus, ScannedFolderData } from './types'
-import { createPostFromScannedFolder, formatDateTimeID } from './utils/media'
+import { createPostFromScannedFolder, formatDateTimeID, formatTimeID } from './utils/media'
 
 export default function App() {
   const [posts, setPosts] = useState<ContentPost[]>([])
@@ -14,6 +15,10 @@ export default function App() {
   const [inboxItems, setInboxItems] = useState<ScannedFolderData[]>([])
   const [inboxLoading, setInboxLoading] = useState(false)
   const [loading, setLoading] = useState(true)
+
+  // Live clock tick (every 30s) for upcoming reminder banner
+  const [nowMs, setNowMs] = useState<number>(() => Date.now())
+  const [dismissedBannerId, setDismissedBannerId] = useState<string | null>(null)
 
   // Filters
   const [statusFilter, setStatusFilter] = useState<PostStatus | 'all'>('all')
@@ -81,9 +86,31 @@ export default function App() {
     loadInitialData()
   }, [])
 
+  // Subscribe to Windows Notification / System Tray click -> open post Detail Drawer
+  useEffect(() => {
+    if (!window.api?.onOpenPostFromReminder) return
+    const unsubscribe = window.api.onOpenPostFromReminder(async (postId: string) => {
+      try {
+        const freshPosts = await window.api.getPosts()
+        setPosts(freshPosts)
+      } catch (err) {
+        console.error('[App] Failed refreshing posts from reminder click:', err)
+      }
+      setSelectedPostId(postId)
+    })
+    return unsubscribe
+  }, [])
+
+  // Periodic tick to keep upcoming reminder banner accurate
+  useEffect(() => {
+    const interval = setInterval(() => setNowMs(Date.now()), 30000)
+    return () => clearInterval(interval)
+  }, [])
+
   // Auto-refresh Inbox whenever the window regains focus (e.g. after adding a folder in Explorer)
   useEffect(() => {
     const onFocus = (): void => {
+      setNowMs(Date.now())
       if (settings.rootFolderPath) {
         refreshInbox()
       }
@@ -96,6 +123,20 @@ export default function App() {
     () => posts.find((p) => p.id === selectedPostId) || null,
     [posts, selectedPostId]
   )
+
+  // Find next non-posted post due within 30 minutes (or up to 15 minutes past due)
+  const upcomingPost = useMemo(() => {
+    const windowBeforeMs = Math.max(settings.reminderMinutesBefore, 30) * 60 * 1000
+    const windowAfterMs = 15 * 60 * 1000
+    const candidates = posts
+      .filter((p) => {
+        if (p.status === 'posted' || !p.reminderEnabled) return false
+        const diff = new Date(p.scheduledAt).getTime() - nowMs
+        return diff <= windowBeforeMs && diff >= -windowAfterMs
+      })
+      .sort((a, b) => new Date(a.scheduledAt).getTime() - new Date(b.scheduledAt).getTime())
+    return candidates[0] || null
+  }, [posts, settings.reminderMinutesBefore, nowMs])
 
   const filteredPosts = useMemo(() => {
     const query = searchQuery.trim().toLowerCase()
@@ -239,6 +280,11 @@ export default function App() {
     )
   }
 
+  const showUpcomingBanner = upcomingPost && dismissedBannerId !== upcomingPost.id
+  const minutesUntilUpcoming = upcomingPost
+    ? Math.round((new Date(upcomingPost.scheduledAt).getTime() - nowMs) / 60000)
+    : 0
+
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-slate-50 text-slate-900">
       <Sidebar
@@ -262,6 +308,43 @@ export default function App() {
       />
 
       <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
+        {showUpcomingBanner && upcomingPost && (
+          <div className="mx-5 mt-4 flex items-center justify-between gap-3 rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-2.5 shadow-soft">
+            <button
+              type="button"
+              onClick={() => handleSelectPost(upcomingPost)}
+              className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+            >
+              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-indigo-600 text-white">
+                <BellRing className="h-4 w-4" />
+              </span>
+              <div className="min-w-0 flex-1">
+                <span className="text-xs font-bold text-indigo-950">
+                  {minutesUntilUpcoming > 0
+                    ? `Segera tayang ${minutesUntilUpcoming} menit lagi (${formatTimeID(upcomingPost.scheduledAt)})`
+                    : `Waktunya posting (${formatTimeID(upcomingPost.scheduledAt)})`}
+                </span>
+                <span className="mx-1.5 text-indigo-300">•</span>
+                <span className="truncate text-xs font-semibold text-indigo-700">
+                  {upcomingPost.title}
+                </span>
+              </div>
+              <span className="inline-flex shrink-0 items-center gap-0.5 text-xs font-semibold text-indigo-700">
+                Buka Detail
+                <ChevronRight className="h-3.5 w-3.5" />
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setDismissedBannerId(upcomingPost.id)}
+              aria-label="Tutup pengingat"
+              className="rounded-lg p-1 text-indigo-400 transition hover:bg-indigo-100 hover:text-indigo-700"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
+
         <ContentCalendar
           posts={filteredPosts}
           platforms={settings.platforms}
