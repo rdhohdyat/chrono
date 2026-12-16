@@ -1,0 +1,125 @@
+import { BrowserWindow, app } from 'electron'
+import path from 'path'
+import { applyAutoStartSetting, registerIpcHandlers } from './ipc'
+import { registerMediaScheme, setupMediaProtocolHandler } from './mediaProtocol'
+import { startReminderEngine, stopReminderEngine } from './reminderEngine'
+import { getSettings } from './store'
+import { destroySystemTray, getAppIcon, setupSystemTray } from './tray'
+
+// Must be called before app is ready
+registerMediaScheme()
+
+// Set Windows AppUserModelId so native notifications show app name cleanly
+if (process.platform === 'win32') {
+  app.setAppUserModelId('com.chrono.app')
+}
+
+let mainWindow: BrowserWindow | null = null
+let isQuitting = false
+
+const showMainWindow = (): void => {
+  if (!mainWindow) {
+    createWindow()
+    return
+  }
+  if (mainWindow.isMinimized()) {
+    mainWindow.restore()
+  }
+  mainWindow.show()
+  mainWindow.focus()
+}
+
+const openPostFromNotification = (postId: string): void => {
+  showMainWindow()
+  if (mainWindow) {
+    mainWindow.webContents.send('reminder:open-post', postId)
+  }
+}
+
+const createWindow = (): void => {
+  const startHidden = process.argv.includes('--hidden')
+
+  mainWindow = new BrowserWindow({
+    width: 1380,
+    height: 860,
+    minWidth: 1024,
+    minHeight: 680,
+    show: false,
+    title: 'Chrono',
+    backgroundColor: '#F8FAFC',
+    icon: getAppIcon(),
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: path.join(__dirname, '../preload/index.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false
+    }
+  })
+
+  mainWindow.once('ready-to-show', () => {
+    if (!startHidden) {
+      mainWindow?.show()
+    }
+  })
+
+  mainWindow.on('close', (event) => {
+    const settings = getSettings()
+    if (!isQuitting && settings.minimizeToTray) {
+      event.preventDefault()
+      mainWindow?.hide()
+    }
+  })
+
+  mainWindow.on('closed', () => {
+    mainWindow = null
+  })
+
+  if (!app.isPackaged && process.env['ELECTRON_RENDERER_URL']) {
+    mainWindow.loadURL(process.env['ELECTRON_RENDERER_URL'])
+  } else {
+    mainWindow.loadFile(path.join(__dirname, '../renderer/index.html'))
+  }
+}
+
+const gotSingleInstanceLock = app.requestSingleInstanceLock()
+
+if (!gotSingleInstanceLock) {
+  app.quit()
+} else {
+  app.on('second-instance', () => {
+    showMainWindow()
+  })
+
+  app.whenReady().then(() => {
+    setupMediaProtocolHandler()
+    registerIpcHandlers(() => mainWindow)
+
+    const settings = getSettings()
+    applyAutoStartSetting(settings.autoStartWindows)
+
+    setupSystemTray(showMainWindow, () => {
+      isQuitting = true
+    })
+
+    createWindow()
+    startReminderEngine(openPostFromNotification)
+
+    app.on('activate', () => {
+      showMainWindow()
+    })
+  })
+
+  app.on('before-quit', () => {
+    isQuitting = true
+    stopReminderEngine()
+    destroySystemTray()
+  })
+
+  app.on('window-all-closed', () => {
+    const settings = getSettings()
+    if (!settings.minimizeToTray || isQuitting) {
+      app.quit()
+    }
+  })
+}
