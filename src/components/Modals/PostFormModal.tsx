@@ -1,11 +1,28 @@
-import { Bell, CalendarClock, Trash2, X } from 'lucide-react'
+import {
+  Bell,
+  CalendarClock,
+  FileText,
+  Film,
+  FolderSearch,
+  Image as ImageIcon,
+  Trash2,
+  X
+} from 'lucide-react'
 import React, { useEffect, useState } from 'react'
-import { ContentPost, PlatformConfig, PlatformPostEntry, PostStatus } from '../../types'
-import { toDateTimeLocalValue } from '../../utils/media'
+import {
+  ContentPost,
+  DetectedPlatformCaption,
+  PlatformConfig,
+  PlatformPostEntry,
+  PostStatus,
+  ScannedFolderData
+} from '../../types'
+import { getFileName, toDateTimeLocalValue, toMediaUrl } from '../../utils/media'
 
 interface PostFormModalProps {
   isOpen: boolean
   editingPost: ContentPost | null
+  initialFolderData?: ScannedFolderData | null
   defaultDate?: Date | null
   platforms: PlatformConfig[]
   onClose: () => void
@@ -34,6 +51,7 @@ const STATUS_CHOICES: Array<{ value: PostStatus; label: string; activeClass: str
 export function PostFormModal({
   isOpen,
   editingPost,
+  initialFolderData,
   defaultDate,
   platforms,
   onClose,
@@ -46,14 +64,49 @@ export function PostFormModal({
   const [selectedPlatforms, setSelectedPlatforms] = useState<Record<string, boolean>>({})
   const [reminderEnabled, setReminderEnabled] = useState(true)
   const [notes, setNotes] = useState('')
+
+  // Local media paths & detected captions from scanned folder
+  const [folderPath, setFolderPath] = useState<string | undefined>(undefined)
+  const [videoPath, setVideoPath] = useState<string | undefined>(undefined)
+  const [thumbnailPath, setThumbnailPath] = useState<string | undefined>(undefined)
+  const [detectedCaptions, setDetectedCaptions] = useState<
+    Record<string, DetectedPlatformCaption>
+  >({})
+
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [saving, setSaving] = useState(false)
+
+  const applyScannedFolder = (scanned: ScannedFolderData, replaceTitleIfEmpty: boolean): void => {
+    setFolderPath(scanned.folderPath)
+    if (scanned.videoPath) setVideoPath(scanned.videoPath)
+    if (scanned.thumbnailPath) setThumbnailPath(scanned.thumbnailPath)
+    setDetectedCaptions(scanned.detectedCaptions)
+
+    const cleanTitle = scanned.folderName
+      .replace(/^\d{4}-\d{2}-\d{2}[_\-\s]+/, '')
+      .replace(/[_-]+/g, ' ')
+      .trim()
+
+    if (replaceTitleIfEmpty) {
+      setTitle((prev) => (prev.trim() ? prev : cleanTitle || scanned.folderName))
+    }
+
+    const detectedIds = Object.keys(scanned.detectedCaptions)
+    if (detectedIds.length > 0) {
+      const nextMap: Record<string, boolean> = {}
+      for (const p of platforms) {
+        nextMap[p.id] = Boolean(scanned.detectedCaptions[p.id])
+      }
+      setSelectedPlatforms(nextMap)
+    }
+  }
 
   useEffect(() => {
     if (!isOpen) return
 
     setConfirmDelete(false)
     setSaving(false)
+    setDetectedCaptions({})
 
     if (editingPost) {
       setTitle(editingPost.title)
@@ -61,6 +114,9 @@ export function PostFormModal({
       setStatus(editingPost.status)
       setReminderEnabled(editingPost.reminderEnabled)
       setNotes(editingPost.notes || '')
+      setFolderPath(editingPost.folderPath)
+      setVideoPath(editingPost.videoPath)
+      setThumbnailPath(editingPost.thumbnailPath)
 
       const map: Record<string, boolean> = {}
       for (const p of platforms) {
@@ -79,14 +135,21 @@ export function PostFormModal({
       setStatus('ready')
       setReminderEnabled(true)
       setNotes('')
+      setFolderPath(undefined)
+      setVideoPath(undefined)
+      setThumbnailPath(undefined)
 
       const map: Record<string, boolean> = {}
       for (const p of platforms) {
         map[p.id] = p.isDefault
       }
       setSelectedPlatforms(map)
+
+      if (initialFolderData) {
+        applyScannedFolder(initialFolderData, true)
+      }
     }
-  }, [isOpen, editingPost, defaultDate, platforms])
+  }, [isOpen, editingPost, initialFolderData, defaultDate, platforms])
 
   if (!isOpen) return null
 
@@ -95,6 +158,28 @@ export function PostFormModal({
       ...prev,
       [id]: !prev[id]
     }))
+  }
+
+  const handlePickFolder = async (): Promise<void> => {
+    if (!window.api) return
+    const picked = await window.api.pickFolder()
+    if (!picked) return
+    const scanned = await window.api.scanSingleFolder(picked)
+    if (scanned) {
+      applyScannedFolder(scanned, !editingPost)
+    }
+  }
+
+  const handlePickVideo = async (): Promise<void> => {
+    if (!window.api) return
+    const picked = await window.api.pickVideo()
+    if (picked) setVideoPath(picked)
+  }
+
+  const handlePickThumbnail = async (): Promise<void> => {
+    if (!window.api) return
+    const picked = await window.api.pickImage()
+    if (picked) setThumbnailPath(picked)
   }
 
   const handleSubmit = async (e: React.FormEvent): Promise<void> => {
@@ -109,12 +194,15 @@ export function PostFormModal({
       const nextPlatforms: Record<string, PlatformPostEntry> = {}
       for (const p of platforms) {
         const prevEntry = editingPost?.platforms[p.id]
+        const scannedCaption = detectedCaptions[p.id]
         nextPlatforms[p.id] = {
           enabled: Boolean(selectedPlatforms[p.id]),
           posted: prevEntry?.posted ?? false,
           postedAt: prevEntry?.postedAt,
-          caption: prevEntry?.caption ?? '',
-          captionFilePath: prevEntry?.captionFilePath
+          caption: scannedCaption ? scannedCaption.caption : (prevEntry?.caption ?? ''),
+          captionFilePath: scannedCaption
+            ? scannedCaption.captionFilePath
+            : prevEntry?.captionFilePath
         }
       }
 
@@ -126,6 +214,9 @@ export function PostFormModal({
         title: title.trim(),
         scheduledAt: scheduledDate.toISOString(),
         status,
+        folderPath,
+        videoPath,
+        thumbnailPath,
         platforms: nextPlatforms,
         reminderEnabled,
         notes: notes.trim() || undefined,
@@ -150,9 +241,11 @@ export function PostFormModal({
     }
   }
 
+  const detectedCaptionPlatformIds = Object.keys(detectedCaptions)
+
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center bg-slate-900/35 p-4 backdrop-blur-[2px]">
-      <div className="w-full max-w-lg overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-modal">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/35 p-4 backdrop-blur-[2px]">
+      <div className="flex max-h-[90vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-modal">
         {/* Header */}
         <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
           <div className="flex items-center gap-2.5">
@@ -164,7 +257,7 @@ export function PostFormModal({
                 {editingPost ? 'Edit Jadwal Konten' : 'Tambah Jadwal Baru'}
               </h2>
               <p className="text-xs text-slate-500">
-                Atur judul, tanggal/jam posting, status, dan target platform.
+                Import dari folder lokal atau pilih file video &amp; thumbnail manual.
               </p>
             </div>
           </div>
@@ -178,7 +271,51 @@ export function PostFormModal({
         </div>
 
         {/* Form Body */}
-        <form onSubmit={handleSubmit} className="space-y-4 px-6 py-5">
+        <form onSubmit={handleSubmit} className="flex-1 space-y-4 overflow-y-auto px-6 py-5">
+          {/* Quick Folder Auto-Scan Banner */}
+          <div className="rounded-xl border border-indigo-200/80 bg-indigo-50/50 p-3.5">
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="text-xs font-semibold text-indigo-950">
+                  Auto-Deteksi dari Folder Konten
+                </div>
+                <p className="mt-0.5 truncate text-[11px] text-indigo-700/80">
+                  {folderPath
+                    ? folderPath
+                    : 'Pilih 1 folder konten untuk deteksi otomatis video, thumbnail, & tiktok.txt / ig.txt / yt.txt'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handlePickFolder}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-indigo-600 px-3 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-indigo-700"
+              >
+                <FolderSearch className="h-3.5 w-3.5" />
+                <span>{folderPath ? 'Ganti Folder' : 'Pilih Folder'}</span>
+              </button>
+            </div>
+
+            {detectedCaptionPlatformIds.length > 0 && (
+              <div className="mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-indigo-200/60 pt-2">
+                <span className="inline-flex items-center gap-1 text-[10.5px] font-semibold text-indigo-700">
+                  <FileText className="h-3 w-3" />
+                  Caption terdeteksi:
+                </span>
+                {detectedCaptionPlatformIds.map((id) => {
+                  const cap = detectedCaptions[id]
+                  return (
+                    <span
+                      key={id}
+                      className="rounded-md bg-white px-2 py-0.5 font-mono text-[10.5px] font-medium text-indigo-800 shadow-soft"
+                    >
+                      {getFileName(cap.captionFilePath)}
+                    </span>
+                  )
+                })}
+              </div>
+            )}
+          </div>
+
           {/* Title */}
           <div>
             <label className="mb-1.5 block text-xs font-semibold text-slate-700">
@@ -231,6 +368,76 @@ export function PostFormModal({
                   )
                 })}
               </div>
+            </div>
+          </div>
+
+          {/* Manual Local Media Pickers */}
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            {/* Video File */}
+            <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700">
+                  <Film className="h-3.5 w-3.5 text-indigo-500" />
+                  Video Lokal
+                </span>
+                {videoPath && (
+                  <button
+                    type="button"
+                    onClick={() => setVideoPath(undefined)}
+                    className="text-[11px] font-medium text-slate-400 hover:text-rose-600"
+                  >
+                    Hapus
+                  </button>
+                )}
+              </div>
+              <p className="mt-1 truncate text-[11px] text-slate-500">
+                {videoPath ? getFileName(videoPath) : 'Belum dipilih'}
+              </p>
+              <button
+                type="button"
+                onClick={handlePickVideo}
+                className="mt-2 w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
+              >
+                {videoPath ? 'Ganti Video' : 'Pilih File Video'}
+              </button>
+            </div>
+
+            {/* Thumbnail File */}
+            <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700">
+                  <ImageIcon className="h-3.5 w-3.5 text-indigo-500" />
+                  Thumbnail
+                </span>
+                {thumbnailPath && (
+                  <button
+                    type="button"
+                    onClick={() => setThumbnailPath(undefined)}
+                    className="text-[11px] font-medium text-slate-400 hover:text-rose-600"
+                  >
+                    Hapus
+                  </button>
+                )}
+              </div>
+              <div className="mt-1 flex items-center gap-2">
+                {thumbnailPath && (
+                  <img
+                    src={toMediaUrl(thumbnailPath)}
+                    alt="Thumbnail"
+                    className="h-7 w-7 shrink-0 rounded border border-slate-200 object-cover"
+                  />
+                )}
+                <p className="truncate text-[11px] text-slate-500">
+                  {thumbnailPath ? getFileName(thumbnailPath) : 'Belum dipilih'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handlePickThumbnail}
+                className="mt-2 w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
+              >
+                {thumbnailPath ? 'Ganti Thumbnail' : 'Pilih Thumbnail'}
+              </button>
             </div>
           </div>
 

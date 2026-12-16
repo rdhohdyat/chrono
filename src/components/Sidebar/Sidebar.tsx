@@ -1,13 +1,15 @@
 import {
   CalendarDays,
+  Check,
   Clock,
   Filter,
+  FolderPlus,
   Plus,
   Search,
   X
 } from 'lucide-react'
 import { ContentPost, PlatformConfig, PostStatus } from '../../types'
-import { formatTimeID, getStatusMeta, isTodayIso } from '../../utils/media'
+import { formatTimeID, getStatusMeta, isTodayIso, toMediaUrl } from '../../utils/media'
 
 interface SidebarProps {
   posts: ContentPost[]
@@ -19,6 +21,7 @@ interface SidebarProps {
   onPlatformFilterChange: (platformId: string) => void
   onSearchQueryChange: (query: string) => void
   onCreatePost: () => void
+  onImportFolder: () => void
   onSelectPost: (post: ContentPost) => void
 }
 
@@ -39,6 +42,7 @@ export function Sidebar({
   onPlatformFilterChange,
   onSearchQueryChange,
   onCreatePost,
+  onImportFolder,
   onSelectPost
 }: SidebarProps) {
   const todayPosts = posts
@@ -69,16 +73,26 @@ export function Sidebar({
         </div>
       </div>
 
-      {/* Primary Action */}
+      {/* Primary Actions */}
       <div className="border-b border-slate-100 p-4">
-        <button
-          type="button"
-          onClick={onCreatePost}
-          className="flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-700 active:scale-[0.99]"
-        >
-          <Plus className="h-4 w-4" />
-          <span>Jadwal Baru</span>
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={onCreatePost}
+            className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-700 active:scale-[0.99]"
+          >
+            <Plus className="h-4 w-4" />
+            <span>Jadwal Baru</span>
+          </button>
+          <button
+            type="button"
+            onClick={onImportFolder}
+            title="Import langsung dari 1 folder konten lokal"
+            className="flex items-center justify-center rounded-xl border border-slate-200 bg-white p-2.5 text-slate-700 shadow-soft transition hover:border-indigo-300 hover:bg-indigo-50/40 hover:text-indigo-700"
+          >
+            <FolderPlus className="h-4 w-4" />
+          </button>
+        </div>
 
         {/* Compact Summary Stats */}
         <div className="mt-3 grid grid-cols-3 gap-2">
@@ -144,42 +158,56 @@ export function Sidebar({
               {todayPosts.map((post) => {
                 const statusMeta = getStatusMeta(post.status)
                 const enabledPlatforms = platforms.filter((p) => post.platforms[p.id]?.enabled)
+                const thumbUrl = post.thumbnailPath ? toMediaUrl(post.thumbnailPath) : ''
                 return (
                   <button
                     key={post.id}
                     type="button"
                     onClick={() => onSelectPost(post)}
-                    className="group w-full rounded-xl border border-slate-200 bg-white p-2.5 text-left transition hover:border-indigo-300 hover:bg-indigo-50/30 hover:shadow-soft"
+                    className="group flex w-full items-start gap-2.5 rounded-xl border border-slate-200 bg-white p-2.5 text-left transition hover:border-indigo-300 hover:bg-indigo-50/30 hover:shadow-soft"
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-bold tabular-nums text-indigo-600">
-                        {formatTimeID(post.scheduledAt)}
-                      </span>
-                      <span
-                        className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${statusMeta.bg} ${statusMeta.text} ${statusMeta.border}`}
-                      >
-                        {statusMeta.label}
-                      </span>
-                    </div>
-                    <p className="mt-1 truncate text-xs font-semibold text-slate-800 group-hover:text-indigo-900">
-                      {post.title}
-                    </p>
-                    {enabledPlatforms.length > 0 && (
-                      <div className="mt-1.5 flex flex-wrap gap-1">
-                        {enabledPlatforms.map((platform) => (
-                          <span
-                            key={platform.id}
-                            className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600"
-                          >
-                            <span
-                              className="h-1.5 w-1.5 rounded-full"
-                              style={{ backgroundColor: platform.color }}
-                            />
-                            {platform.name}
-                          </span>
-                        ))}
-                      </div>
+                    {thumbUrl && (
+                      <img
+                        src={thumbUrl}
+                        alt=""
+                        className="h-11 w-11 shrink-0 rounded-lg border border-slate-200 object-cover"
+                      />
                     )}
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold tabular-nums text-indigo-600">
+                          {formatTimeID(post.scheduledAt)}
+                        </span>
+                        <span
+                          className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${statusMeta.bg} ${statusMeta.text} ${statusMeta.border}`}
+                        >
+                          {statusMeta.label}
+                        </span>
+                      </div>
+                      <p className="mt-0.5 truncate text-xs font-semibold text-slate-800 group-hover:text-indigo-900">
+                        {post.title}
+                      </p>
+                      {enabledPlatforms.length > 0 && (
+                        <div className="mt-1.5 flex flex-wrap gap-1">
+                          {enabledPlatforms.map((platform) => {
+                            const isPosted = post.platforms[platform.id]?.posted
+                            return (
+                              <span
+                                key={platform.id}
+                                className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600"
+                              >
+                                <span
+                                  className="h-1.5 w-1.5 rounded-full"
+                                  style={{ backgroundColor: platform.color }}
+                                />
+                                {platform.name}
+                                {isPosted && <Check className="h-2.5 w-2.5 text-emerald-600" />}
+                              </span>
+                            )
+                          })}
+                        </div>
+                      )}
+                    </div>
                   </button>
                 )
               })}
