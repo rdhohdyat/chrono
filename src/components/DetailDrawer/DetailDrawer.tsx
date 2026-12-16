@@ -389,6 +389,49 @@ export function DetailDrawer({
     onToast('File thumbnail berhasil dihubungkan')
   }
 
+  const handleRelinkFolder = async (): Promise<void> => {
+    if (!window.api) return
+    const picked = await window.api.pickFolder()
+    if (!picked) return
+    const scanned = await window.api.scanSingleFolder(picked)
+    if (!scanned) return
+
+    const nextPlatforms = { ...post.platforms }
+    for (const p of platforms) {
+      const detected = scanned.detectedCaptions[p.id]
+      if (detected) {
+        const prev = nextPlatforms[p.id]
+        nextPlatforms[p.id] = {
+          enabled: prev?.enabled ?? true,
+          posted: prev?.posted ?? false,
+          postedAt: prev?.postedAt,
+          caption: detected.caption,
+          captionFilePath: detected.captionFilePath
+        }
+      }
+    }
+
+    const updated: ContentPost = {
+      ...post,
+      folderPath: scanned.folderPath,
+      videoPath: scanned.videoPath || post.videoPath,
+      thumbnailPath: scanned.thumbnailPath || post.thumbnailPath,
+      platforms: nextPlatforms,
+      updatedAt: new Date().toISOString()
+    }
+
+    await onUpdatePost(updated, true)
+    setVideoError(false)
+    setVideoMeta(null)
+    setMediaCacheKey(Date.now())
+    const checked = await window.api.checkPostFiles(updated)
+    setFileStatus(checked)
+    if (activePlatform) {
+      setCaptionDraft(updated.platforms[activePlatform.id]?.caption || '')
+    }
+    onToast('Folder konten & semua file berhasil dihubungkan ulang')
+  }
+
   const handleOpenExplorer = async (): Promise<void> => {
     if (!window.api) return
     const ok = await window.api.openInExplorer(post.videoPath || post.thumbnailPath, post.folderPath)
@@ -406,6 +449,7 @@ export function DetailDrawer({
   }
 
   const hasMissingFiles =
+    (Boolean(post.folderPath) && !fileStatus.folderExists) ||
     (Boolean(post.videoPath) && !fileStatus.videoExists) ||
     (Boolean(post.thumbnailPath) && !fileStatus.thumbnailExists)
 
@@ -510,6 +554,15 @@ export function DetailDrawer({
                 <div className="flex-1 text-xs text-amber-900">
                   <p className="font-semibold">Ada file lokal yang dipindah atau tidak ditemukan</p>
                   <div className="mt-2 flex flex-wrap gap-2">
+                    {post.folderPath && !fileStatus.folderExists && (
+                      <button
+                        type="button"
+                        onClick={handleRelinkFolder}
+                        className="rounded-lg bg-amber-600 px-2.5 py-1 font-semibold text-white transition hover:bg-amber-700"
+                      >
+                        Relink Folder Konten
+                      </button>
+                    )}
                     {post.videoPath && !fileStatus.videoExists && (
                       <button
                         type="button"

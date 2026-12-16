@@ -1,7 +1,7 @@
 import { EventClickArg, EventContentArg, EventDropArg } from '@fullcalendar/core'
 import idLocale from '@fullcalendar/core/locales/id'
 import dayGridPlugin from '@fullcalendar/daygrid'
-import interactionPlugin, { DateClickArg } from '@fullcalendar/interaction'
+import interactionPlugin, { DateClickArg, DropArg, EventReceiveArg } from '@fullcalendar/interaction'
 import listPlugin from '@fullcalendar/list'
 import FullCalendar from '@fullcalendar/react'
 import timeGridPlugin from '@fullcalendar/timegrid'
@@ -16,6 +16,7 @@ interface ContentCalendarProps {
   onSelectPost: (post: ContentPost) => void
   onDateClick: (date: Date) => void
   onMovePost: (postId: string, newDate: Date) => void
+  onDropInboxFolder: (folderPath: string, dropDate: Date) => void
 }
 
 export function ContentCalendar({
@@ -23,7 +24,8 @@ export function ContentCalendar({
   platforms,
   onSelectPost,
   onDateClick,
-  onMovePost
+  onMovePost,
+  onDropInboxFolder
 }: ContentCalendarProps) {
   const events = useMemo(
     () =>
@@ -66,6 +68,22 @@ export function ContentCalendar({
       updatedDate.setHours(original.getHours(), original.getMinutes(), 0, 0)
     }
     onMovePost(post.id, updatedDate)
+  }
+
+  const handleExternalDrop = (info: DropArg): void => {
+    const folderPath = info.draggedEl.getAttribute('data-folder-path')
+    if (!folderPath) return
+
+    const dropDate = new Date(info.date)
+    if (info.allDay) {
+      dropDate.setHours(18, 0, 0, 0)
+    }
+    onDropInboxFolder(folderPath, dropDate)
+  }
+
+  const handleEventReceive = (info: EventReceiveArg): void => {
+    // Prevent phantom temporary event; real event comes from React state
+    info.event.remove()
   }
 
   const renderEventContent = (eventInfo: EventContentArg) => {
@@ -138,7 +156,9 @@ export function ContentCalendar({
         )}
         <div className="min-w-0 flex-1">
           <div className="flex items-center justify-between gap-1">
-            <span className={`inline-flex items-center gap-1 text-[10.5px] font-bold tabular-nums ${statusMeta.text}`}>
+            <span
+              className={`inline-flex items-center gap-1 text-[10.5px] font-bold tabular-nums ${statusMeta.text}`}
+            >
               {formatTimeID(post.scheduledAt)}
               {!thumbUrl && post.videoPath && <Film className="h-2.5 w-2.5 opacity-70" />}
             </span>
@@ -190,6 +210,7 @@ export function ContentCalendar({
             list: 'Agenda'
           }}
           editable={true}
+          droppable={true}
           selectable={false}
           dayMaxEvents={3}
           eventDisplay="block"
@@ -201,6 +222,8 @@ export function ContentCalendar({
           eventClick={handleEventClick}
           dateClick={handleDateClick}
           eventDrop={handleEventDrop}
+          drop={handleExternalDrop}
+          eventReceive={handleEventReceive}
         />
       </div>
     </div>
