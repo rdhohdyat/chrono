@@ -24,18 +24,25 @@ export const applyAutoStartSetting = (enabled: boolean): void => {
   }
 }
 
-export const registerIpcHandlers = (getMainWindow: () => BrowserWindow | null): void => {
+export const registerIpcHandlers = (
+  getMainWindow: () => BrowserWindow | null,
+  onPostsChanged?: () => void
+): void => {
   // --- Posts CRUD ---
   ipcMain.handle('posts:getAll', () => {
     return getPosts()
   })
 
   ipcMain.handle('posts:save', (_event, post: ContentPost) => {
-    return upsertPost(post)
+    const saved = upsertPost(post)
+    onPostsChanged?.()
+    return saved
   })
 
   ipcMain.handle('posts:delete', (_event, id: string) => {
-    return deletePostById(id)
+    const ok = deletePostById(id)
+    if (ok) onPostsChanged?.()
+    return ok
   })
 
   ipcMain.handle('posts:syncCaptions', (_event, postId: string) => {

@@ -6,7 +6,12 @@ directories:
 files:
   - out/**/*
   - package.json
+extraResources:
+  - from: build/icon.png
+    to: icon.png
 win:
+  icon: build/icon.ico
+  signAndEditExecutable: false
   target:
     - target: nsis
       arch:
@@ -14,10 +19,12 @@ win:
     - target: portable
       arch:
         - x64
-  artifactName: ${productName}-${version}-${arch}.${ext}
 nsis:
+  artifactName: ${productName}-Setup-${version}-${arch}.${ext}
   oneClick: false
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: true
   createStartMenuShortcut: true
   shortcutName: Chrono
+portable:
+  artifactName: ${productName}-Portable-${version}-${arch}.${ext}
