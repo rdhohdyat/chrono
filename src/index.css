@@ -1,0 +1,155 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    overflow: hidden;
+  }
+
+  body {
+    font-family: 'Segoe UI', 'Inter', system-ui, -apple-system, sans-serif;
+    background-color: #f8fafc;
+    color: #0f172a;
+  }
+}
+
+/* Subtle Light Mode Scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #94a3b8;
+}
+
+/* FullCalendar Clean Light Mode Theme */
+.fc {
+  --fc-border-color: #e2e8f0;
+  --fc-page-bg-color: #ffffff;
+  --fc-neutral-bg-color: #f8fafc;
+  --fc-list-event-hover-bg-color: #f1f5f9;
+  --fc-today-bg-color: #eef2ff;
+  --fc-highlight-color: rgba(79, 70, 229, 0.08);
+  font-size: 13px;
+}
+
+.fc .fc-toolbar {
+  margin-bottom: 14px !important;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.fc .fc-toolbar-title {
+  font-size: 1.125rem !important;
+  font-weight: 700 !important;
+  color: #0f172a;
+  letter-spacing: -0.015em;
+}
+
+.fc .fc-button {
+  background-color: #ffffff !important;
+  border: 1px solid #e2e8f0 !important;
+  color: #334155 !important;
+  font-weight: 500 !important;
+  font-size: 12.5px !important;
+  padding: 5px 11px !important;
+  border-radius: 8px !important;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04) !important;
+  transition: all 0.15s ease !important;
+  text-transform: capitalize !important;
+}
+
+.fc .fc-button:hover {
+  background-color: #f8fafc !important;
+  border-color: #cbd5e1 !important;
+  color: #0f172a !important;
+}
+
+.fc .fc-button:focus {
+  box-shadow: 0 0 0 2px rgba(79, 70, 229, 0.25) !important;
+}
+
+.fc .fc-button-primary:not(:disabled).fc-button-active,
+.fc .fc-button-primary:not(:disabled):active {
+  background-color: #4f46e5 !important;
+  border-color: #4f46e5 !important;
+  color: #ffffff !important;
+}
+
+.fc .fc-button-group {
+  gap: 2px;
+}
+
+.fc .fc-button-group > .fc-button {
+  border-radius: 8px !important;
+}
+
+.fc .fc-col-header-cell {
+  background-color: #f8fafc;
+  padding: 8px 0;
+  font-weight: 600;
+  font-size: 11.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #64748b;
+}
+
+.fc .fc-daygrid-day-number {
+  font-size: 12px;
+  font-weight: 600;
+  color: #475569;
+  padding: 6px 8px;
+}
+
+.fc .fc-day-today .fc-daygrid-day-number {
+  color: #4f46e5;
+  font-weight: 700;
+}
+
+.fc .fc-daygrid-event {
+  background: transparent !important;
+  border: none !important;
+  margin: 2px 4px !important;
+  cursor: pointer;
+}
+
+.fc .fc-timegrid-event {
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  cursor: pointer;
+}
+
+.fc .fc-timegrid-slot {
+  height: 44px;
+}
+
+.fc .fc-timegrid-slot-label {
+  font-size: 11.5px;
+  color: #64748b;
+  font-variant-numeric: tabular-nums;
+}
+
+.fc .fc-daygrid-more-link {
+  font-size: 11px;
+  font-weight: 600;
+  color: #4f46e5;
+  padding-left: 6px;
+}
+
+.fc-theme-standard .fc-scrollgrid {
+  border-radius: 12px;
+  overflow: hidden;
+  border-color: #e2e8f0;
+}
