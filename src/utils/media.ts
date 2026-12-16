@@ -1,4 +1,11 @@
-import { ContentPost, PlatformConfig, PlatformPostEntry, PostStatus, ScannedFolderData } from '../types'
+import {
+  AutoSchedulePerDay,
+  ContentPost,
+  PlatformConfig,
+  PlatformPostEntry,
+  PostStatus,
+  ScannedFolderData
+} from '../types'
 
 export const toMediaUrl = (localPath?: string, cacheKey?: number): string => {
   if (!localPath) return ''
@@ -240,6 +247,47 @@ export const normalizeSlots = (slots: string[]): string[] => {
   return unique.length > 0 ? unique : ['14:00', '18:00']
 }
 
+export const resolveEffectiveAutoScheduleSlots = (
+  allSlots: string[],
+  activeSlots: string[] | undefined,
+  perDay: AutoSchedulePerDay
+): string[] => {
+  const presetSlots = normalizeSlots(allSlots)
+  const validActive = Array.from(
+    new Set(
+      (activeSlots || [])
+        .map((s) => parseSlotTime(s))
+        .filter((t): t is { hours: number; minutes: number } => Boolean(t))
+        .map((t) => `${String(t.hours).padStart(2, '0')}:${String(t.minutes).padStart(2, '0')}`)
+    )
+  ).sort()
+
+  if (perDay === 1) {
+    return [validActive[0] || presetSlots[0] || '14:00']
+  }
+
+  const picked: string[] = [...validActive.slice(0, 2)]
+  for (const fallback of [...presetSlots, '14:00', '18:00']) {
+    if (picked.length >= 2) break
+    if (!picked.includes(fallback)) {
+      picked.push(fallback)
+    }
+  }
+  return picked.sort()
+}
+
+export const getSlotPeriodHint = (slot: string): string => {
+  const parsed = parseSlotTime(slot)
+  if (!parsed) return ''
+  if (parsed.hours >= 5 && parsed.hours < 11) return 'Pagi'
+  if (parsed.hours >= 11 && parsed.hours < 15) return 'Siang'
+  if (parsed.hours >= 15 && parsed.hours < 19) return 'Sore'
+  return 'Malam'
+}
+
+const toLocalDayKey = (d: Date): string =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+
 const isSlotOccupied = (candidateMs: number, occupiedTimestamps: number[]): boolean => {
   // Treat a slot as taken if another post sits within 30 minutes of it
   const thresholdMs = 30 * 60 * 1000
@@ -250,12 +298,26 @@ export const findNextAvailableSlots = (
   existingPosts: ContentPost[],
   slots: string[],
   count = 1,
-  fromDate: Date = new Date()
+  fromDate: Date = new Date(),
+  maxPostsPerDay?: number
 ): Date[] => {
   const sortedSlots = normalizeSlots(slots)
-  const occupied = existingPosts
-    .map((p) => new Date(p.scheduledAt).getTime())
-    .filter((ms) => !Number.isNaN(ms))
+  const dailyLimit =
+    typeof maxPostsPerDay === 'number' && maxPostsPerDay > 0
+      ? maxPostsPerDay
+      : sortedSlots.length
+
+  const occupied: number[] = []
+  const countByDay = new Map<string, number>()
+
+  for (const post of existingPosts) {
+    const d = new Date(post.scheduledAt)
+    const ms = d.getTime()
+    if (Number.isNaN(ms)) continue
+    occupied.push(ms)
+    const key = toLocalDayKey(d)
+    countByDay.set(key, (countByDay.get(key) || 0) + 1)
+  }
 
   const minMs = fromDate.getTime() + 5 * 60 * 1000
   const results: Date[] = []
@@ -267,9 +329,13 @@ export const findNextAvailableSlots = (
   for (let dayOffset = 0; dayOffset < 365 && results.length < count; dayOffset++) {
     const day = new Date(cursorDay)
     day.setDate(cursorDay.getDate() + dayOffset)
+    const dayKey = toLocalDayKey(day)
+    let scheduledOnDay = countByDay.get(dayKey) || 0
+
+    if (scheduledOnDay >= dailyLimit) continue
 
     for (const slot of sortedSlots) {
-      if (results.length >= count) break
+      if (results.length >= count || scheduledOnDay >= dailyLimit) break
       const parsed = parseSlotTime(slot)
       if (!parsed) continue
 
@@ -282,6 +348,8 @@ export const findNextAvailableSlots = (
 
       results.push(candidate)
       occupied.push(candidateMs)
+      scheduledOnDay += 1
+      countByDay.set(dayKey, scheduledOnDay)
     }
   }
 

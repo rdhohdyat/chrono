@@ -114,10 +114,18 @@ const createFallbackIcon = (): NativeImage => {
 }
 
 export const getAppIcon = (): NativeImage => {
-  const candidates = [
-    path.join(app.getAppPath(), 'build', 'icon.png'),
-    path.join(process.resourcesPath || '', 'icon.png')
-  ]
+  const candidates =
+    process.platform === 'win32'
+      ? [
+          path.join(process.resourcesPath || '', 'icon.ico'),
+          path.join(app.getAppPath(), 'build', 'icon.ico'),
+          path.join(process.resourcesPath || '', 'icon.png'),
+          path.join(app.getAppPath(), 'build', 'icon.png')
+        ]
+      : [
+          path.join(process.resourcesPath || '', 'icon.png'),
+          path.join(app.getAppPath(), 'build', 'icon.png')
+        ]
   for (const candidate of candidates) {
     if (candidate && fs.existsSync(candidate)) {
       const img = nativeImage.createFromPath(candidate)

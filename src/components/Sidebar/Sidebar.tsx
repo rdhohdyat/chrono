@@ -21,9 +21,24 @@ import {
   Settings,
   X
 } from 'lucide-react'
-import React, { RefObject, useEffect, useRef, useState } from 'react'
-import { ContentPost, PlatformConfig, PostStatus, ScannedFolderData } from '../../types'
-import { formatTimeID, getFileName, getStatusMeta, isTodayIso, toMediaUrl } from '../../utils/media'
+import React, { RefObject, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  AutoSchedulePerDay,
+  ContentPost,
+  PlatformConfig,
+  PostStatus,
+  ScannedFolderData
+} from '../../types'
+import {
+  findNextAvailableSlots,
+  formatTimeID,
+  getFileName,
+  getSlotPeriodHint,
+  getStatusMeta,
+  isTodayIso,
+  normalizeSlots,
+  toMediaUrl
+} from '../../utils/media'
 
 interface SidebarProps {
   posts: ContentPost[]
@@ -31,6 +46,9 @@ interface SidebarProps {
   rootFolderPath: string
   inboxItems: ScannedFolderData[]
   inboxLoading: boolean
+  autoScheduleSlots: string[]
+  autoSchedulePerDay: AutoSchedulePerDay
+  autoScheduleActiveSlots: string[]
   statusFilter: PostStatus | 'all'
   platformFilter: string
   searchQuery: string
@@ -47,6 +65,11 @@ interface SidebarProps {
   onScheduleInboxItem: (folder: ScannedFolderData) => void
   onAutoScheduleInboxItem: (folder: ScannedFolderData) => void
   onAutoScheduleAllInbox: () => void
+  onChangeAutoSchedule: (patch: {
+    autoSchedulePerDay?: AutoSchedulePerDay
+    autoScheduleActiveSlots?: string[]
+    autoScheduleSlots?: string[]
+  }) => void
   onRefreshInbox: () => void
   onOpenSettings: () => void
 }
@@ -64,6 +87,9 @@ export function Sidebar({
   rootFolderPath,
   inboxItems,
   inboxLoading,
+  autoScheduleSlots,
+  autoSchedulePerDay,
+  autoScheduleActiveSlots,
   statusFilter,
   platformFilter,
   searchQuery,
@@ -80,13 +106,96 @@ export function Sidebar({
   onScheduleInboxItem,
   onAutoScheduleInboxItem,
   onAutoScheduleAllInbox,
+  onChangeAutoSchedule,
   onRefreshInbox,
   onOpenSettings
 }: SidebarProps) {
   const [activeTab, setActiveTab] = useState<'overview' | 'inbox'>('overview')
+  const [showCustomTime, setShowCustomTime] = useState(false)
+  const [customTime1, setCustomTime1] = useState(autoScheduleActiveSlots[0] || '14:00')
+  const [customTime2, setCustomTime2] = useState(autoScheduleActiveSlots[1] || '18:00')
+  const [customTimeError, setCustomTimeError] = useState('')
   const inboxListRef = useRef<HTMLDivElement | null>(null)
   const overviewTabRef = useRef<HTMLButtonElement | null>(null)
   const inboxTabRef = useRef<HTMLButtonElement | null>(null)
+
+  const allSlotOptions = useMemo(
+    () => normalizeSlots([...autoScheduleSlots, ...autoScheduleActiveSlots]),
+    [autoScheduleSlots, autoScheduleActiveSlots]
+  )
+
+  const nextAutoPreview = useMemo(
+    () =>
+      findNextAvailableSlots(
+        posts,
+        autoScheduleActiveSlots,
+        1,
+        new Date(),
+        autoSchedulePerDay
+      )[0] || null,
+    [posts, autoScheduleActiveSlots, autoSchedulePerDay]
+  )
+
+  const handleSelectAutoPerDay = (perDay: AutoSchedulePerDay): void => {
+    setCustomTimeError('')
+    setShowCustomTime(false)
+    onChangeAutoSchedule({ autoSchedulePerDay: perDay })
+  }
+
+  const handleTogglePresetSlot = (slot: string): void => {
+    setCustomTimeError('')
+    if (autoSchedulePerDay === 1) {
+      onChangeAutoSchedule({ autoScheduleActiveSlots: [slot] })
+      return
+    }
+    if (autoScheduleActiveSlots.includes(slot)) {
+      return
+    }
+    const keepSlot = autoScheduleActiveSlots[autoScheduleActiveSlots.length - 1] || allSlotOptions[0]
+    const nextPair = Array.from(new Set([keepSlot, slot])).sort()
+    onChangeAutoSchedule({ autoScheduleActiveSlots: nextPair })
+  }
+
+  const handleOpenCustomTime = (): void => {
+    setCustomTime1(autoScheduleActiveSlots[0] || '14:00')
+    setCustomTime2(autoScheduleActiveSlots[1] || '18:00')
+    setCustomTimeError('')
+    setShowCustomTime((prev) => !prev)
+  }
+
+  const handleApplyCustomTime = (): void => {
+    if (autoSchedulePerDay === 1) {
+      if (!customTime1) {
+        setCustomTimeError('Pilih jam terlebih dahulu.')
+        return
+      }
+      const nextPresets = normalizeSlots([...autoScheduleSlots, customTime1])
+      onChangeAutoSchedule({
+        autoScheduleSlots: nextPresets,
+        autoScheduleActiveSlots: [customTime1]
+      })
+      setShowCustomTime(false)
+      setCustomTimeError('')
+      return
+    }
+
+    if (!customTime1 || !customTime2) {
+      setCustomTimeError('Isi kedua jam posting.')
+      return
+    }
+    if (customTime1 === customTime2) {
+      setCustomTimeError('Jam 1 dan Jam 2 harus berbeda.')
+      return
+    }
+    const pair = [customTime1, customTime2].sort()
+    const nextPresets = normalizeSlots([...autoScheduleSlots, ...pair])
+    onChangeAutoSchedule({
+      autoScheduleSlots: nextPresets,
+      autoScheduleActiveSlots: pair
+    })
+    setShowCustomTime(false)
+    setCustomTimeError('')
+  }
 
   useEffect(() => {
     if (collapsed || activeTab !== 'inbox' || !inboxListRef.current) return
@@ -723,18 +832,204 @@ export function Sidebar({
                   Atur Root Folder
                 </button>
               </div>
-            ) : inboxItems.length === 0 ? (
-              <div className="border-y border-rule py-5">
-                <p className="text-xs font-semibold text-ink">
-                  Semua folder di root sudah dijadwalkan.
-                </p>
-                <p className="mt-1 text-xs text-ink-secondary">
-                  Tambahkan subfolder konten baru di Windows Explorer, lalu klik Scan.
-                </p>
-              </div>
             ) : (
               <>
-                <div className="mb-3 space-y-2 border-b border-rule pb-3">
+                {/* Auto-Schedule Cadence & Time Selector */}
+                <div className="mb-3 rounded-md border border-rule bg-paper/75 p-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1 text-[11px] font-bold text-ink">
+                      <Clock className="h-3 w-3 text-vermilion-text" aria-hidden="true" />
+                      <span>Jam Auto-Schedule</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleOpenCustomTime}
+                      className="text-[11px] font-semibold text-vermilion-text underline underline-offset-2 hover:text-vermilion-hover"
+                    >
+                      {showCustomTime
+                        ? 'Tutup'
+                        : autoSchedulePerDay === 1
+                          ? 'Jam lain'
+                          : 'Ubah jam'}
+                    </button>
+                  </div>
+
+                  {/* 1 Video / Hari vs 2 Video / Hari */}
+                  <div
+                    className="mt-2 grid grid-cols-2 gap-1.5"
+                    role="group"
+                    aria-label="Pilih jumlah video per hari"
+                  >
+                    <button
+                      type="button"
+                      aria-pressed={autoSchedulePerDay === 1}
+                      onClick={() => handleSelectAutoPerDay(1)}
+                      className={`rounded border px-2 py-1 text-[11px] font-semibold transition ${
+                        autoSchedulePerDay === 1
+                          ? 'border-ink bg-ink text-white'
+                          : 'border-control bg-ivory text-ink hover:bg-linen'
+                      }`}
+                    >
+                      1 Video / Hari
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={autoSchedulePerDay === 2}
+                      onClick={() => handleSelectAutoPerDay(2)}
+                      className={`rounded border px-2 py-1 text-[11px] font-semibold transition ${
+                        autoSchedulePerDay === 2
+                          ? 'border-ink bg-ink text-white'
+                          : 'border-control bg-ivory text-ink hover:bg-linen'
+                      }`}
+                    >
+                      2 Video / Hari
+                    </button>
+                  </div>
+
+                  {/* Time Preset Pills */}
+                  <div
+                    className="mt-2 flex flex-wrap gap-1.5"
+                    role="group"
+                    aria-label="Pilih jam tayang auto-schedule"
+                  >
+                    {allSlotOptions.map((slot) => {
+                      const active = autoScheduleActiveSlots.includes(slot)
+                      const period = getSlotPeriodHint(slot)
+                      return (
+                        <button
+                          key={slot}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => handleTogglePresetSlot(slot)}
+                          className={`inline-flex items-center gap-1 rounded border px-2 py-1 font-mono text-[11px] font-semibold transition ${
+                            active
+                              ? 'border-vermilion bg-vermilion-soft text-vermilion-text'
+                              : 'border-rule bg-ivory text-ink hover:border-control hover:bg-linen'
+                          }`}
+                        >
+                          {active && <Check className="h-3 w-3" aria-hidden="true" />}
+                          <span>{slot}</span>
+                          {period && (
+                            <span className="font-sans text-[10px] font-medium opacity-75">
+                              {period}
+                            </span>
+                          )}
+                        </button>
+                      )
+                    })}
+                  </div>
+
+                  {/* Inline Custom Time Picker */}
+                  {showCustomTime && (
+                    <div className="mt-2 border-t border-rule pt-2">
+                      {autoSchedulePerDay === 1 ? (
+                        <div className="flex items-center gap-1.5">
+                          <label htmlFor="inbox-custom-time-1" className="sr-only">
+                            Jam post custom
+                          </label>
+                          <input
+                            id="inbox-custom-time-1"
+                            type="time"
+                            value={customTime1}
+                            onChange={(e) => {
+                              setCustomTime1(e.target.value)
+                              setCustomTimeError('')
+                            }}
+                            className="min-w-0 flex-1 rounded border border-control bg-ivory px-2 py-1 font-mono text-xs text-ink focus:border-ink"
+                          />
+                          <button
+                            type="button"
+                            onClick={handleApplyCustomTime}
+                            className="shrink-0 rounded bg-ink px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-ink-secondary"
+                          >
+                            Pakai
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="space-y-1.5">
+                          <div className="grid grid-cols-2 gap-1.5">
+                            <div>
+                              <label
+                                htmlFor="inbox-custom-time-1"
+                                className="mb-0.5 block text-[10px] font-semibold text-ink-secondary"
+                              >
+                                Jam 1
+                              </label>
+                              <input
+                                id="inbox-custom-time-1"
+                                type="time"
+                                value={customTime1}
+                                onChange={(e) => {
+                                  setCustomTime1(e.target.value)
+                                  setCustomTimeError('')
+                                }}
+                                className="w-full rounded border border-control bg-ivory px-2 py-1 font-mono text-xs text-ink focus:border-ink"
+                              />
+                            </div>
+                            <div>
+                              <label
+                                htmlFor="inbox-custom-time-2"
+                                className="mb-0.5 block text-[10px] font-semibold text-ink-secondary"
+                              >
+                                Jam 2
+                              </label>
+                              <input
+                                id="inbox-custom-time-2"
+                                type="time"
+                                value={customTime2}
+                                onChange={(e) => {
+                                  setCustomTime2(e.target.value)
+                                  setCustomTimeError('')
+                                }}
+                                className="w-full rounded border border-control bg-ivory px-2 py-1 font-mono text-xs text-ink focus:border-ink"
+                              />
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={handleApplyCustomTime}
+                            className="w-full rounded bg-ink px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-ink-secondary"
+                          >
+                            Terapkan 2 Jam
+                          </button>
+                        </div>
+                      )}
+                      {customTimeError && (
+                        <p role="alert" className="mt-1 text-[10.5px] font-semibold text-[#991B1B]">
+                          {customTimeError}
+                        </p>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Next Slot Preview */}
+                  {nextAutoPreview && (
+                    <div className="mt-2 border-t border-rule pt-1.5 font-mono text-[10.5px] text-ink-secondary">
+                      Berikutnya:{' '}
+                      <span className="font-semibold text-ink">
+                        {nextAutoPreview.toLocaleDateString('id-ID', {
+                          weekday: 'short',
+                          day: 'numeric',
+                          month: 'short'
+                        })}{' '}
+                        · {formatTimeID(nextAutoPreview.toISOString())}
+                      </span>
+                    </div>
+                  )}
+                </div>
+
+                {inboxItems.length === 0 ? (
+                  <div className="border-y border-rule py-5">
+                    <p className="text-xs font-semibold text-ink">
+                      Semua folder di root sudah dijadwalkan.
+                    </p>
+                    <p className="mt-1 text-xs text-ink-secondary">
+                      Tambahkan subfolder konten baru di Windows Explorer, lalu klik Scan.
+                    </p>
+                  </div>
+                ) : (
+                  <>
+                    <div className="mb-3 space-y-2 border-b border-rule pb-3">
                   {(() => {
                     const readyInboxCount = inboxItems.filter((i) => !i.isRendering).length
                     return (
@@ -880,6 +1175,8 @@ export function Sidebar({
                     )
                   })}
                 </div>
+                  </>
+                )}
               </>
             )}
           </div>
